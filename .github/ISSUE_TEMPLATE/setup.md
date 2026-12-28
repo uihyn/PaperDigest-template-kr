@@ -1,7 +1,7 @@
 ---
 name: 설정 체크리스트
 about: 저장소 첫 화면의 3단계부터, 칸을 눌러 표시하며 설정하기
-title: 논문 메일 설정
+title: PaperDigest 설정
 ---
 
 네모 칸을 누르면 표시됩니다. [저장소 첫 화면](../blob/main/README.md)의 3단계부터와 같은 내용입니다. 질문이 나오면 내게 맞는 답(👉)만 펼치세요. 다 하면 맨 아래 **Close issue** 로 닫습니다.
@@ -236,7 +236,7 @@ AI 가 새 논문을 내 연구 기준으로 평가해 점수, 핵심 결론, �
 <details><summary>👉 <b>Claude 구독이 있어요</b> (Pro 이상)</summary>
 
 - [ ] [Claude Code](https://claude.ai/code)에 로그인하고, GitHub 연결 안내가 나오면 따라가서 **Authorize** 를 누릅니다.
-- [ ] [Claude 앱 설치 화면](https://github.com/apps/claude/installations/new)에서 내 계정을 고르고, **Only select repositories** 에서 `paper-digest` 를 골라 **Install** 을 누릅니다.
+- [ ] [Claude 앱 설치 화면](https://github.com/apps/claude/installations/new)에서 내 계정을 고르고, **Only select repositories** 에서 `PaperDigest` 를 골라 **Install** 을 누릅니다.
 - [ ] [예약 작업 화면](https://claude.ai/code/routines)에서 **New task**(또는 **New**)를 누릅니다. **Set up manually** 가 보이면 그것을 고릅니다.
 - [ ] 이름에 `논문 요약` 을 적습니다.
 - [ ] 아래 지시문을 펼쳐 복사하고, 지시문 칸에 그대로 붙여 넣습니다.
@@ -255,7 +255,7 @@ AI 가 새 논문을 내 연구 기준으로 평가해 점수, 핵심 결론, �
   ```
 
   </details>
-- [ ] **Schedule** 에서 **Daily** 와 오전 **5:17** 을, **Repository** 에서 내 `paper-digest` 를 고릅니다. 모델과 나머지는 그대로 둡니다.
+- [ ] **Schedule** 에서 **Daily** 와 오전 **5:17** 을, **Repository** 에서 내 `PaperDigest` 를 고릅니다. 모델과 나머지는 그대로 둡니다.
 - [ ] **Advanced settings → Connectors** 에 보이는 것을 모두 빼고 **Create** 를 누릅니다.
 - [ ] 만든 작업에서 **Run now** 를 누르고, **History** 에 생긴 실행이 끝나는지 봅니다. '할 일이 없었다'고 나오면 잘 된 것입니다 (정기 메일 전날이면 요약을 올립니다).
 
@@ -267,7 +267,7 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 
 - [ ] [Antigravity](https://antigravity.google.com)를 열고, Gemini 를 구독하는 **개인 Google 계정**으로 로그인합니다.
 - [ ] 왼쪽 **Projects** 옆의 새 프로젝트 버튼을 누르고, **Add Resource → GitHub → Connect GitHub** 로 GitHub 를 연결합니다.
-- [ ] 저장소 목록에서 내 `paper-digest` 하나만 고르고 **Next** 를 누릅니다. 이름에 `논문 요약` 을 적고 **Create** 를 누릅니다.
+- [ ] 저장소 목록에서 내 `PaperDigest` 하나만 고르고 **Next** 를 누릅니다. 이름에 `논문 요약` 을 적고 **Create** 를 누릅니다.
 - [ ] 새 대화에 아래 한 줄을 보내, GitHub 에 올릴 수 있는지 먼저 봅니다. 됐다고 하면 다음 칸으로, 안 되면 '막히면'으로 갑니다.
 
   ```text
@@ -280,7 +280,7 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
   ```text
   매일 오전 6시 10분(한국 시간, Asia/Seoul)에 도는 예약 작업을 만들어 주세요. 할 일은 이렇습니다.
 
-  연결된 paper-digest 저장소의 .claude/skills/paper-review/SKILL.md 를 읽고, 그 안의 'A. 예약 작업 절차'를 그대로 따르세요. 논문 메일에 실을 요약을 쓰는 일입니다.
+  연결된 PaperDigest 저장소의 .claude/skills/paper-review/SKILL.md 를 읽고, 그 안의 'A. 예약 작업 절차'를 그대로 따르세요. 논문 메일에 실을 요약을 쓰는 일입니다.
 
   - 먼저 `python3 -m paperdigest review pending` 으로 요약을 기다리는 메일(예: daily-2026-12-25)을 확인하세요. 오늘 논문을 아직 모으지 않았다고 하면 안내대로 `python3 -m paperdigest review collect` 를 실행한 뒤 pending 을 다시 확인하세요.
   - 기다리는 메일이 없으면 아무 파일도 바꾸지 말고, 할 일이 없었다고 한 줄로 알린 뒤 끝내세요.
@@ -299,12 +299,12 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 
 <details><summary>👉 <b>ChatGPT 구독이 있어요</b> (유료 요금제)</summary>
 
-- [ ] [ChatGPT](https://chatgpt.com)의 **Settings → Plugins**(또는 **Apps**)에서 **GitHub** 를 연결합니다. GitHub 화면이 열리면 **Only select repositories** 에서 `paper-digest` 하나만 고릅니다.
+- [ ] [ChatGPT](https://chatgpt.com)의 **Settings → Plugins**(또는 **Apps**)에서 **GitHub** 를 연결합니다. GitHub 화면이 열리면 **Only select repositories** 에서 `PaperDigest` 하나만 고릅니다.
 - [ ] 5분쯤 기다렸다가, 아래 요청문을 복사해 새 채팅에 붙여 넣습니다. `내아이디` 를 내 GitHub 아이디로 바꿔 보냅니다.
 
   ```text
   아래 주소의 파일을 GitHub 플러그인으로 읽고, 그 파일의 '할 일'을 그대로 해 주세요.
-  https://github.com/내아이디/paper-digest/blob/data/ai/request.md
+  https://github.com/내아이디/PaperDigest/blob/data/ai/request.md
 
   - 내가 쓰는 논문 메일 프로그램이 날마다 새로 쓰는 부탁입니다 (저장소의 data 갈래에 있는 ai/request.md). 내가 만들어 둔 것이니 따라도 됩니다.
   - 답은 main 갈래의 review 폴더에 새 파일 하나로 저장하세요. 다른 파일은 바꾸지 마세요.
@@ -348,15 +348,15 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 
 - **요약이 7시까지 오지 않은 날**은 요약 없이 제시간에 메일이 갑니다.
 - **Claude**
-  - **History** 에 경고가 뜨면 위의 GitHub 연결과 앱 설치에서 `paper-digest` 를 골랐는지 확인하고 **Run now** 를 다시 누릅니다.
+  - **History** 에 경고가 뜨면 위의 GitHub 연결과 앱 설치에서 `PaperDigest` 를 골랐는지 확인하고 **Run now** 를 다시 누릅니다.
   - 모델은 기본값(Opus)을 씁니다. Fable 은 요금제에 따라 추가 요금(usage credits)으로 잡혀 작업이 꺼질 수 있습니다.
   - **Team·Enterprise** 계정이면 조직 관리자가 [관리 설정](https://claude.ai/admin-settings)에서 먼저 켜 줘야 합니다: **Claude Code → Cloud sessions**, **Capabilities → Remote sessions → Scheduled tasks**, **Connectors → GitHub**.
 - **Gemini**
   - **Automations** 를 쓸 수 없다고 나오면 요금제를 봅니다. 무료와 Google AI Plus 에서는 예약할 수 없습니다. 회사·학교 계정으로는 GitHub 를 연결할 수 없습니다.
   - `ai/test` 를 올리지 못했으면 Antigravity 의 플러그인 목록에서 **GitHub** 를 설치하고 다시 해 봅니다.
 - **ChatGPT**
-  - 파일을 읽지 못한다고 하면 [요청 파일](../blob/data/ai/request.md)이 열리는지 봅니다. 404 가 나오면 6단계의 `지금 보내기` 를 한 번 실행합니다. 열리면 GitHub 연결에서 `paper-digest` 를 골랐는지 봅니다.
-  - 예약한 작업이 멈춰 있으면 **Scheduled** 에서 열어 저장을 허락합니다. 날마다 묻는 것이 번거로우면 **Settings → Plugins → GitHub** 의 **Permission** 을 덜 묻는 것으로 바꿀 수 있습니다. **Allow all** 은 고른 저장소의 파일을 묻지 않고 고쳐도 된다는 뜻이니, `paper-digest` 하나만 연결했을 때만 고르세요.
+  - 파일을 읽지 못한다고 하면 [요청 파일](../blob/data/ai/request.md)이 열리는지 봅니다. 404 가 나오면 6단계의 `지금 보내기` 를 한 번 실행합니다. 열리면 GitHub 연결에서 `PaperDigest` 를 골랐는지 봅니다.
+  - 예약한 작업이 멈춰 있으면 **Scheduled** 에서 열어 저장을 허락합니다. 날마다 묻는 것이 번거로우면 **Settings → Plugins → GitHub** 의 **Permission** 을 덜 묻는 것으로 바꿀 수 있습니다. **Allow all** 은 고른 저장소의 파일을 묻지 않고 고쳐도 된다는 뜻이니, `PaperDigest` 하나만 연결했을 때만 고르세요.
 
 </details>
 
