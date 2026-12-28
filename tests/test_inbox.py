@@ -204,7 +204,7 @@ class InboxRunTest(unittest.TestCase):
         ctx = run.run_once(self.t.repo, self.cfg, self.ints, SECRETS, at(14, 3), finder=FakeFinder([[]]),
                            sender=self.sender, sleep=lambda s: None, mailbox=broken)
         self.assertEqual(ctx.errors, ["메일 창구: 받은편지함 로그인 실패"])
-        self.assertTrue(any("아직 이릅니다" in r for r in ctx.report))      # 그 뒤 할 일은 계속
+        self.assertTrue(any(r.startswith("모으기: Europe PMC") for r in ctx.report))      # 그 뒤 할 일은 계속
 
         def crash(cfg, sec):
             raise RuntimeError("뜻밖의 오류")

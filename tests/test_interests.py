@@ -136,7 +136,7 @@ def fill_slot(text: str, section: str, value: str) -> str:
 
 
 class BlankFormTest(unittest.TestCase):
-    """공유용 저장소의 관심사.md (빈 양식): 처음 쓰는 사람이 아는 것만 적고 나머지는 Claude 가 채운다. 빈칸이 남아도 읽혀야 한다."""
+    """공유용 저장소의 관심사.md (빈 양식): 처음 쓰는 사람이 아는 것만 적고 나머지는 AI 가 채운다. 빈칸이 남아도 읽혀야 한다."""
 
     def setUp(self):
         self.text = (ROOT / "tests/fixtures/관심사-빈칸.md").read_text(encoding="utf-8")
@@ -146,7 +146,7 @@ class BlankFormTest(unittest.TestCase):
             interests.parse(self.text)
         self.assertEqual(len(cm.exception.problems), 1)
         self.assertIn("키워드나 주목 저자를 하나 이상", cm.exception.problems[0])
-        self.assertIn("Claude 에게 채워 달라고", cm.exception.problems[0])
+        self.assertIn("AI 에게 채워 달라고", cm.exception.problems[0])
 
     def test_partly_filled_form_reads(self):
         text = fill_slot(self.text, "키워드", "mitophagy, mitochondrial autophagy")

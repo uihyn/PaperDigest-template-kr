@@ -68,13 +68,16 @@ class TempRepo:
         return subprocess.run(["git", "-c", "commit.gpgsign=false", *args], cwd=self.repo, check=True,
                               capture_output=True, text=True).stdout
 
-    def push_review(self, branch: str, period_id: str, data: dict, extra: dict | None = None):
-        """claude/ 갈래에 review 파일을 올린 것처럼 만든다."""
+    def push_review(self, branch: str, name: str, data: dict | str, extra: dict | None = None):
+        """작업 갈래(claude/… 등)나 main 에 review/<name>.json 을 올린 것처럼 만든다. data 가 글이면 그대로 쓴다."""
         clone = self.tmp / f"clone-{branch.replace('/', '-')}"
+        shutil.rmtree(clone, ignore_errors=True)
         sh("git", "clone", "-q", str(self.origin), str(clone), cwd=self.tmp)
-        sh("git", "checkout", "-q", "-b", branch, cwd=clone)
+        if branch != "main":
+            sh("git", "checkout", "-q", "-b", branch, cwd=clone)
         (clone / "review").mkdir(exist_ok=True)
-        (clone / "review" / f"{period_id}.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+        (clone / "review" / f"{name}.json").write_text(text, encoding="utf-8")
         for name, text in (extra or {}).items():
             (clone / name).write_text(text, encoding="utf-8")
         sh("git", "-c", "user.name=c", "-c", "user.email=c@example.com", "-c", "commit.gpgsign=false",
@@ -82,6 +85,13 @@ class TempRepo:
         sh("git", "-c", "user.name=c", "-c", "user.email=c@example.com", "-c", "commit.gpgsign=false",
            "commit", "-q", "-m", "review", cwd=clone)
         sh("git", "push", "-q", "origin", branch, cwd=clone)
+
+    def remote_files(self, branch: str) -> list[str]:
+        return subprocess.run(["git", "ls-tree", "-r", "-z", "--name-only", branch], cwd=self.origin, capture_output=True,
+                              check=True).stdout.decode().rstrip("\0").split("\0")
+
+    def remote_text(self, branch: str, path: str) -> str:
+        return subprocess.run(["git", "show", f"{branch}:{path}"], cwd=self.origin, capture_output=True, check=True).stdout.decode()
 
     def remote_branches(self) -> list[str]:
         out = subprocess.run(["git", "branch", "--list"], cwd=self.origin, capture_output=True, text=True).stdout

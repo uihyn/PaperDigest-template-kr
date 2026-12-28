@@ -13,7 +13,7 @@ from helpers import sample_config, sample_interests, sample_papers
 
 
 def filled(sections, scores: dict[str, int]) -> dict:
-    data = review.skeleton(sections[0].period, sections)
+    data = review.skeleton(sections[0].period, sections, {"by": "Gemini (Antigravity)"})
     for sd in data["sections"]:
         for key, v in sd["scores"].items():
             v["score"] = scores.get(key, 5)
@@ -140,7 +140,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(review.validate(data, secs, self.cfg)[0], [])
         self.store.save_review(day.id, data)
         out = review.daily_results(self.store, self.cfg, self.ints.profiles[0], secs[0].candidates)
-        self.assertEqual(out["PPR:PPR1100001"], {"score": 3, "reason": "시험용 이유", "summary": None})
+        self.assertEqual(out["PPR:PPR1100001"], {"score": 3, "reason": "시험용 이유", "summary": None, "by": "Gemini"})
         self.cfg.daily_summaries = 0                      # 꺼 두면 예전 요약도 쓰지 않음
         self.assertEqual(review.daily_results(self.store, self.cfg, self.ints.profiles[0], secs[0].candidates), {})
 

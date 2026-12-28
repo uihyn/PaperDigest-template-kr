@@ -13,14 +13,15 @@ from types import SimpleNamespace
 from unittest import mock
 
 from paperdigest import __main__ as cli
-from paperdigest import details, europepmc, impact, inbox, run, wake
+from paperdigest import details, europepmc, impact, inbox, review, run, wake
 from paperdigest.mailer import Secrets
+from paperdigest.match import Matcher
 from paperdigest.store import Store, open_data
 
 from helpers import FakeDetails, FakeFinder, FakeMailbox, TempRepo, sample_interests, sample_papers
 
 ENV = {"SMTP_USER": "sender@example.com", "SMTP_PASSWORD": "x", "DIGEST_TO": "me@example.com",
-       "INBOX_ALLOW": "", "GITHUB_ACTIONS": "", "PAPERDIGEST_NOW": ""}
+       "INBOX_ALLOW": "", "GITHUB_ACTIONS": "", "PAPERDIGEST_NOW": "", "CLAUDECODE": ""}
 
 
 class CliTest(unittest.TestCase):
@@ -131,8 +132,13 @@ class CliTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("[요약할 논문 규칙] 4점 이상과 주목 저자의 논문을 점수 높은 순으로 최대 10편 요약합니다", out)
             self.assertIn("더해진 요약 칸을 채우세요", out)
+            self.assertIn("by 에는 요약하는 AI 의 이름(Gemini, ChatGPT, Claude)을 적으세요", out)
+            self.assertIn("새 갈래(`git switch -c ai/<이름>`)에 push 하세요", out)          # main 에서 시작했으면
             path = self.t.repo / "review" / "daily-2026-12-16.json"
             data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["by"], "")
+            self.assertIn("by 에 이 요약을 쓰는 AI 이름을 적으세요", self.cli("review", "check", "daily-2026-12-16")[1])
+            data["by"] = "Gemini"
             for i, v in enumerate(data["sections"][0]["scores"].values()):
                 v.update(score=8 - 3 * i, reason="이유")
             path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -146,6 +152,37 @@ class CliTest(unittest.TestCase):
             code, out = self.cli("review", "check", "daily-2026-12-16")
             self.assertEqual(code, 0, out)
             self.assertIn("✔ 통과", out)
+
+    def test_claude_code_is_not_asked_its_name(self):
+        """Claude 예약 작업 안에서는 by 를 채워 둔다 (전부터 쓰던 작업 요청문이 그대로 되게)."""
+        store = Store(open_data(self.t.repo, create=True), dt.date(2026, 12, 16))
+        papers = sample_papers()
+        for p in papers:
+            p.day, p.themes = "2026-12-16", {"": Matcher(sample_interests().profiles[0]).evaluate(p)}
+        store.add_papers([p for p in papers if p.themes[""]])
+        store.commit("기록")
+        self.t.git("switch", "-q", "-c", "claude/review")
+        with mock.patch.dict(os.environ, {"PAPERDIGEST_NOW": "2026-12-16T05:17", "CLAUDECODE": "1"}):
+            out = self.cli("review", "start", "daily-2026-12-16")[1]
+        self.assertNotIn("by 에는", out)
+        self.assertIn("지금 작업 갈래(claude/review)에 push 하세요", out)
+        data = json.loads((self.t.repo / "review" / "daily-2026-12-16.json").read_text(encoding="utf-8"))
+        self.assertEqual(review.ai_name(data["by"]), "Claude")
+
+    def test_check_shows_ai(self):
+        """점검은 어느 AI 의 요약이 마지막으로 언제 왔는지 보여 준다 (예약 작업이 잘 도는지 보는 곳)."""
+        busy = europepmc.SourceError("HTTP 503", transient=True)
+        store = Store(open_data(self.t.repo, create=True), dt.date(2026, 12, 16))
+        store.commit("첫 기록")
+        with mock.patch.dict(os.environ, {"PAPERDIGEST_NOW": "2026-12-16T09:00"}):
+            code, text = self.check_with(busy)
+            self.assertEqual(code, 0)
+            self.assertIn("· AI 요약: 아직 받은 것이 없습니다 (선택, README.md 7단계)", text)
+            store.save_review("daily-2026-12-15", {"by": "Claude 예약 작업", "sections": []})
+            store.save_review("daily-2026-12-16", {"by": "ChatGPT", "sections": []})
+            store.state["reviews"]["daily-2026-12-16"] = {"at": "2026-12-16T08:40", "late": True}
+            store.commit("요약")
+            self.assertIn("✔ AI 요약: ChatGPT · 마지막 일일 요약 12월 16일 (수) (메일이 나간 뒤에 옴)", self.check_with(busy)[1])
 
     def test_nothing_pending(self):
         Store(open_data(self.t.repo, create=True), dt.date(2026, 12, 15)).commit("첫 기록")

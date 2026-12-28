@@ -13,12 +13,17 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from paperdigest import ask  # noqa: E402
+from paperdigest.store import DATA_BRANCH, REQUEST_FILE  # noqa: E402
+
 GUIDE, MANUAL, CHECKLIST = "README.md", "docs/사용법.md", ".github/ISSUE_TEMPLATE/setup.md"
 # 프로그램·설정에서 안내 문서를 부르는 곳 ("README.md 3단계", "사용법.md 의 '초인종 달기'")
 CALLERS = ("관심사.md", "tests/fixtures/관심사-빈칸.md", "config.toml", ".claude/CLAUDE.md", "paperdigest/interests.py",
            "tools/gmail-doorbell.gs", GUIDE)
 REPO = "/주인/저장소"            # GitHub 에서 문서를 연 주소는 <저장소>/blob/main/<문서>
-SCREENS = r"(settings/secrets/actions(/new)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md)$"
+SCREENS = rf"(settings/secrets/actions(/new)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
 
 FRONT = """---
 name: 설정 체크리스트
@@ -101,6 +106,14 @@ class LinkTest(unittest.TestCase):
                 with self.subTest(file=name, title=title):
                     self.assertRegex(manual, rf"(?m)^#+ {re.escape(title)}")
 
+    def test_words_shared_with_program(self):
+        """AI 에게 할 말과 부탁 글의 주소는 프로그램이 메일과 data 갈래에 쓰는 것과 같아야 한다."""
+        for name in (GUIDE, MANUAL):
+            text = read(name)
+            for part in (f"/blob/{DATA_BRANCH}/{REQUEST_FILE}", f"`{ask.SAY}`", f"`{ask.SAY_MAIL}`", "papers-for-ai-", "**AI 요약 받기**"):
+                with self.subTest(doc=name, part=part):
+                    self.assertIn(part, text)
+
 
 class PictureTest(unittest.TestCase):
     def test_pictures(self):
@@ -132,6 +145,18 @@ class GuideTest(unittest.TestCase):
     def test_only_one_document_to_read_first(self):
         """저장소에 들어오면 무엇부터 읽을지 헷갈리지 않게, 최상위에는 안내 문서를 README.md 하나만 둔다."""
         self.assertEqual({p.name for p in ROOT.glob("*.md")} - {"관심사.md", "학술지-IF.md"}, {GUIDE})
+
+    def test_other_ai_find_the_same_procedures(self):
+        """.agents/ 는 Codex 와 Antigravity 가 읽는 곳: 이름과 설명은 .claude/ 의 것과 같고, 본문은 그 파일로 보낸다."""
+        skills = sorted(p.parent.name for p in (ROOT / ".claude/skills").glob("*/SKILL.md"))
+        self.assertEqual(sorted(p.parent.name for p in (ROOT / ".agents/skills").glob("*/SKILL.md")), skills)
+        for name in skills:
+            with self.subTest(skill=name):
+                there, here = read(f".claude/skills/{name}/SKILL.md"), read(f".agents/skills/{name}/SKILL.md")
+                front = there[:there.index("\n---\n", 4)]
+                self.assertTrue(here.startswith(front), "이름이나 설명이 다릅니다")
+                self.assertIn(f"`.claude/skills/{name}/SKILL.md`", here[len(front):])
+        self.assertIn("`.claude/CLAUDE.md`", read(".agents/AGENTS.md"))
 
     def test_every_fold_is_closed(self):
         for name in (GUIDE, MANUAL):

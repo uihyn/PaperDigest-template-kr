@@ -77,7 +77,7 @@ class RunBase(unittest.TestCase):
         return [p.id for p, _ in review.pending(self.t.repo, self.store(day), self.cfg, self.ints, dt.date(2026, 12, day), **kw)]
 
     def write_review(self, now, scores):
-        """Claude 예약 작업이 하는 일: review start → 점수 → check → 요약 → check → claude/ 갈래에 올림."""
+        """저장소에서 일하는 AI(Claude 예약 작업 등)가 하는 일: review start → 점수 → check → 요약 → check → 작업 갈래에 올림."""
         store = Store(open_data(self.t.repo), now.date())
         items = review.pending(self.t.repo, store, self.cfg, self.ints, now.date())
         period, sections = items[0]
@@ -98,11 +98,6 @@ class RunBase(unittest.TestCase):
 
 class RunTest(RunBase):
     def test_week(self):
-        # 월 03:50 — 아직 이르다 (보내는 시각 3시간 전부터 모음)
-        ctx = self.run_at(at(14, 3, 50))
-        self.assertEqual(self.finder.calls, [])
-        self.assertEqual(self.subjects(), [])
-
         # 월 06:43 — 모으고 17분 기다렸다가 07:00 에 보냄
         ctx = self.run_at(at(14, 6, 43))
         self.assertEqual(self.finder.calls, [(dt.date(2026, 12, 6), dt.date(2026, 12, 13))])
@@ -150,23 +145,27 @@ class RunTest(RunBase):
         self.assertEqual(set(items), {"monthly-2027-01-01", "quarterly-2027-01-01"})
         self.assertEqual(items["monthly-2027-01-01"][0].earlier_scores["MED:41500001"]["score"], 9)
 
-    def test_fallback_then_late_summary(self):
-        self.run_at(at(14, 6, 43))
+    def test_waits_for_usual_ai(self):
+        """요약이 제때 오던 사람: 정기 메일은 저녁까지 기다렸다가 후보 메일을 먼저, 요약이 나중에 오면 요약본을 보낸다."""
+        self.run_at(at(14, 4, 14))
+        self.write_review(at(14, 5, 20), {"MED:41500001": 9, "PPR:PPR1100001": 5})
+        self.run_at(at(14, 6, 55))
         self.finder.batches = []
-        self.run_at(at(21, 6, 43))                                   # 월요일: 요약이 아직 없음
+        ctx = self.run_at(at(21, 6, 43))                             # 월요일: 주간 요약이 아직 없음
+        self.assertIn("주간 메일 weekly-2026-12-21: Claude 요약을 기다리는 중 (없으면 18:00 뒤 후보 메일)", ctx.report)
         self.assertEqual(len(self.sender.sent), 1)
-        ctx = self.run_at(at(21, 13, 17))
-        self.assertTrue(any("기다리는 중" in x for x in ctx.report))
         self.run_at(at(21, 18, 47))                                  # 18:00 지나면 후보 메일 먼저
         fallback = self.sender.sent[-1]
         self.assertEqual(fallback.subject, "주간 주목 논문 후보 2편 · 12월 14~20일")
-        self.assertEqual(fallback.attachments[0][0], "papers-for-claude-weekly-2026-12-21.txt")
-        self.assertIn("PRG-1", fallback.attachments[0][1].decode("utf-8"))
+        self.assertIn("Claude 요약이 18:00까지 오지 않아", fallback.html)
+        self.assertEqual(fallback.attachments[0][0], "papers-for-ai-weekly-2026-12-21.txt")
+        self.assertIn("앞선 결론: PRG-1 은", fallback.attachments[0][1].decode("utf-8"))
 
         self.write_review(at(21, 20, 0), {"MED:41500001": 8, "PPR:PPR1100001": 2})
         self.run_at(at(22, 6, 43))                                   # 늦게 온 요약은 다음 실행에 보냄
         late = self.sender.sent[-1]
         self.assertEqual(late.subject, "주간 주목 논문 1편 · 12월 14~20일")
+        self.assertIn("그 뒤에 온 Claude 요약을 담았습니다", late.html)
         n = len(self.sender.sent)
         self.run_at(at(22, 8, 13))
         self.assertEqual(len(self.sender.sent), n)
@@ -235,8 +234,8 @@ class RunTest(RunBase):
         self.assertNotIn("늦게 보냅니다", self.sender.sent[0].html)
 
     def test_early_run_collects_ahead(self):
-        """GitHub 예약 실행이 늦어 새벽에 온 실행이 미리 모아 두면, 7시 뒤 실행은 검색 서버 없이도 바로 보낸다."""
-        ctx = self.run_at(at(14, 4, 39))
+        """전날 저녁 예약 실행이 늦어 밤중에 오면 미리 모아 두고, 7시 뒤 실행은 검색 서버 없이도 바로 보낸다."""
+        ctx = self.run_at(at(14, 0, 24))
         self.assertEqual((self.subjects(), self.sleeps, len(self.finder.calls)), ([], [], 1))
         self.assertTrue(any(r.startswith("모으기: Europe PMC") for r in ctx.report))
         self.finder = DownFinder()
@@ -244,8 +243,9 @@ class RunTest(RunBase):
         self.assertEqual(self.finder.calls, [])
         self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
         self.assertEqual((ctx.errors, ctx.warnings), ([], []))
-        ctx = self.run_at(at(15, 3, 50))           # 3시간 전보다 이르면 아직 모으지 않음
-        self.assertTrue(any("아직 이릅니다 (04:00부터)" in r for r in ctx.report))
+        self.cfg.send_time = dt.time(9, 0)
+        ctx = self.run_at(at(15, 1, 50))           # 보내는 시각 7시간 전보다 이르면 아직 모으지 않음
+        self.assertTrue(any("아직 이릅니다 (02:00부터)" in r for r in ctx.report))
 
     def test_schedule_note(self):
         self.assertEqual(run.schedule_note("47 21 * * *", at(14, 6, 50)), "예약 실행: 06:47 예정")
@@ -464,7 +464,7 @@ class DetailsRunTest(RunBase):
 
 
 class DailyReviewTest(RunBase):
-    """매일 메일의 Claude 요약: 07:00 까지 오면 싣고, 늦으면 지금까지처럼 보낸다."""
+    """매일 메일의 AI 요약: 07:00 까지 오면 싣고, 늦으면 초록에서 고른 문장으로 보낸다."""
 
     SCORES = {"MED:41500001": 9, "PPR:PPR1100001": 2}
 
@@ -575,7 +575,179 @@ class DailyReviewTest(RunBase):
         self.t.push_review("claude/bad", "daily-2026-12-14", {"sections": [{"theme": "", "scores": [1, 2], "summaries": 3}]})
         ctx = self.run_at(at(14, 6, 55))
         self.assertEqual(ctx.errors, [])
+        self.assertEqual(len(ctx.warnings), 1)              # 한 번 실행에서 두 번 봐도 알림은 하나
+        self.assertIn("claude/bad 갈래의 daily-2026-12-14 요약에 고칠 점이", ctx.warnings[0])
         self.assertIn("AI 요약 아님", self.sender.sent[0].html)
+        self.assertIn("claude/bad", self.t.remote_branches())     # 고쳐 올릴 수 있게 둔다
+
+
+class AnyAiTest(RunBase):
+    """ChatGPT·Gemini 의 답: 예약 작업이 저장하든 사람이 붙여 넣든, 점수·관련성·평가가 메일에 실린다."""
+
+    SCORES = {"MED:41500001": 9, "PPR:PPR1100001": 2}
+
+    def setUp(self):
+        super().setUp()
+        records = sample_records()
+        records[1]["authorList"]["author"].pop()          # 두 번째 논문은 주목 저자가 없는 논문으로
+        self.finder = FakeFinder([records])
+
+    def answer(self, period: str, scores: dict[str, int] | None = None, **extra) -> dict:
+        papers = [{"id": k, "score": s, "reason": f"이유 {s}", **(summary() if s >= 4 else {})}
+                  for k, s in (self.SCORES if scores is None else scores).items()]
+        return {"by": "ChatGPT", "period": period, "papers": papers, **extra}
+
+    def test_scheduled_answer(self):
+        """ChatGPT 예약 작업: data 갈래의 부탁을 읽고 main 에 파일 하나를 저장하면, 아침 메일에 실리고 그 파일은 사라진다."""
+        self.run_at(at(14, 4, 23))
+        request = self.t.remote_text("data", "ai/request.md")
+        self.assertTrue(request.startswith("# 논문 평가·요약 부탁 · 2026-12-14\n"))
+        for part in ("## 메일 daily-2026-12-14", "#### MED:41500001", "fulltext/PPR_PPR1100001.txt"):
+            self.assertIn(part, request)
+
+        self.t.push_review("main", "2026-12-14", self.answer("daily-2026-12-14"), {"새 파일.md": "주인이 올린 파일"})
+        ctx = self.run_at(at(14, 5, 40))
+        self.assertIn("ChatGPT 요약 도착: daily-2026-12-14", ctx.report)
+        self.assertEqual((ctx.errors, ctx.warnings, self.subjects()), ([], [], []))
+        self.assertEqual(sorted(self.t.remote_files("main")), [".gitignore", "관심사.md", "새 파일.md"])      # 옮긴 답만 지움
+        self.assertIn("오늘은 평가할 논문이 없습니다", self.t.remote_text("data", "ai/request.md"))
+
+        self.run_at(at(14, 6, 55))
+        mail = self.sender.sent[0]
+        self.assertEqual((self.subjects(), mail.attachments), (["일일 새 논문 2편 · 12월 14일"], []))
+        for part in ("ChatGPT 9/10", "내 연구와의 관련성", "piRNA</b> 표적 인식 규칙 연구와 바로 이어진다", "<b>평가</b> · 이유 9",
+                     "전문 (ChatGPT 요약)", "키워드만 겹친 논문 1편", "이유 2"):
+            self.assertIn(part, mail.html)
+        self.assertNotIn("Claude", mail.html)
+
+    def test_answer_saved_just_before_the_mail(self):
+        """6시 반에 시작한 ChatGPT 작업이 답을 저장하면, 그때 도는 실행이 7시까지 기다렸다가 요약을 실어 보낸다 (06:47 예약 실행이 늦는 날에도)."""
+        self.run_at(at(14, 2, 0))
+        self.t.push_review("main", "2026-12-14", self.answer("daily-2026-12-14"))
+        self.run_at(at(14, 6, 32))
+        self.assertEqual((self.subjects(), self.sleeps), (["일일 새 논문 2편 · 12월 14일"], [28 * 60]))
+        self.assertIn("ChatGPT 9/10", self.sender.sent[0].html)
+
+    def test_mail_goes_out_when_request_cannot_be_written(self):
+        """부탁 글과 첨부 파일은 덤이라, 만들다 실패해도 메일은 그대로 나가고 경고만 남는다."""
+        with mock.patch("paperdigest.ask.request", side_effect=RuntimeError("시험")), \
+                mock.patch("paperdigest.ask.attachment", side_effect=RuntimeError("시험")), self.assertLogs("paperdigest", "ERROR"):
+            ctx = self.run_at(at(14, 6, 55))
+        self.assertEqual((self.subjects(), self.sender.sent[0].attachments, ctx.errors), (["일일 새 논문 2편 · 12월 14일"], [], []))
+        self.assertEqual(len(ctx.warnings), 2)
+        self.assertIn("ai/request.md", " ".join(ctx.warnings))
+
+    def test_pasted_after_the_mail(self):
+        """요약 없이 나간 메일의 첨부 파일로 채팅에서 받은 답을 나중에 붙여 넣으면 요약본을 한 번 더 보낸다."""
+        self.run_at(at(14, 6, 55))
+        first = self.sender.sent[0]
+        self.assertEqual(first.attachments[0][0], "papers-for-ai-daily-2026-12-14.txt")
+        self.assertIn("첨부 파일에 적힌 대로 해 줘", first.html)
+        self.assertIn("## 메일 daily-2026-12-14", self.t.remote_text("data", "ai/request.md"))       # 늦은 예약 작업도 읽을 수 있게 남겨 둠
+
+        pasted = "```json\n" + json.dumps(self.answer("daily-2026-12-14", by="Gemini"), ensure_ascii=False) + "\n```"
+        self.t.push_review("main", "daily-2026-12-14", pasted)
+        ctx = self.run_at(at(14, 9, 2))
+        self.assertIn("Gemini 요약 도착: daily-2026-12-14", ctx.report)
+        self.assertEqual(self.subjects()[1:], ["일일 새 논문 요약본 2편 · 12월 14일"])
+        self.assertIn("Gemini 9/10", self.sender.sent[1].html)
+        self.assertNotIn("review/daily-2026-12-14.json", self.t.remote_files("main"))
+        self.run_at(at(14, 10, 47))
+        self.t.push_review("main", "daily-2026-12-14", pasted)          # 같은 답을 또 붙여 넣어도 메일은 한 번
+        self.run_at(at(14, 11, 0))
+        self.assertEqual(len(self.sender.sent), 2)
+        self.assertNotIn("review/daily-2026-12-14.json", self.t.remote_files("main"))
+
+        self.finder.batches = [[paper_like(sample_records()[0], "41599999", "Another PRG-1 story in C. elegans")]]
+        self.run_at(at(15, 6, 55))
+        self.assertNotIn("제시간에 오지 않아", self.sender.sent[-1].html)      # 늘 나중에 붙여 넣는 사람에게는 말하지 않음
+
+    def test_unreadable_answer_is_told_once(self):
+        self.run_at(at(14, 4, 23))
+        self.t.push_review("main", "2026-12-14", "죄송하지만 파일을 만들 수 없습니다.")
+        ctx = self.run_at(at(14, 6, 55))
+        self.assertEqual(len(ctx.errors), 1)                         # 실행이 실패로 끝나 GitHub 가 저장소 주인에게 알린다
+        self.assertIn("review/2026-12-14.json 의 답을 메일로 옮기지 못했습니다: JSON 이 들어 있지 않습니다", ctx.errors[0])
+        self.assertIn("메일용으로 다시 줘", ctx.errors[0])
+        self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
+        self.assertNotIn("review/2026-12-14.json", self.t.remote_files("main"))
+        self.assertEqual(self.run_at(at(14, 8, 13)).errors, [])
+
+        self.t.push_review("main", "2026-12-14", self.answer("daily-2026-12-14", {"MED:49999999": 8}))
+        ctx = self.run_at(at(14, 9, 0))
+        self.assertIn("이 메일의 후보 논문에 매긴 점수가 없습니다", ctx.errors[0])
+
+    def test_weekly_candidates_then_answer(self):
+        """요약을 받아 본 적이 없으면 저녁까지 기다리지 않고 아침에 후보 메일을 보낸다."""
+        self.run_at(at(14, 6, 55))
+        self.finder.batches = []
+        self.run_at(at(21, 6, 55))
+        fallback = self.sender.sent[-1]
+        self.assertEqual(fallback.subject, "주간 주목 논문 후보 2편 · 12월 14~20일")
+        self.assertIn("AI 요약 없이 관심사 점수로 고른 후보입니다", fallback.html)
+        self.assertEqual(fallback.attachments[0][0], "papers-for-ai-weekly-2026-12-21.txt")
+        self.run_at(at(21, 18, 47))
+        self.assertEqual(len(self.sender.sent), 2)
+
+        topic = {"name": "piRNA 표적 인식", "summary": "한 문장.", "papers": ["41500001"]}         # 'MED:' 를 빼먹어도 알아봄
+        self.t.push_review("main", "weekly-2026-12-21", self.answer("weekly-2026-12-21", topics=[topic]))
+        self.run_at(at(21, 20, 0))
+        late = self.sender.sent[-1]
+        self.assertEqual(late.subject, "주간 주목 논문 1편 · 12월 14~20일")
+        for part in ("그 뒤에 온 ChatGPT 요약을 담았습니다", "관심 논문 2편을 ChatGPT 가 평가해 골랐습니다", "piRNA</b> 표적 인식", "<b style=\"color:#6b7280;\">2/10</b>"):
+            self.assertIn(part, late.html)
+        self.run_at(at(22, 6, 55))
+        self.assertEqual(len(self.sender.sent), 3)
+
+    def test_two_mails_in_one_answer(self):
+        """일요일: 답 하나에 일일과 주간이 함께 온다. 주간은 그 답의 일일 점수를 그대로 이어 쓴다."""
+        self.run_at(at(20, 4, 23))
+        topic = {"name": "piRNA 표적 인식", "summary": "한 문장.", "papers": ["MED:41500001"]}
+        week = {"period": "weekly-2026-12-21", "papers": [], "topics": [topic]}
+        day = self.answer("daily-2026-12-20")
+        self.t.push_review("main", "2026-12-20", {"by": "ChatGPT", "mails": [week, day]})
+        ctx = self.run_at(at(20, 5, 40))
+        self.assertIn("ChatGPT 요약 도착: daily-2026-12-20, weekly-2026-12-21", ctx.report)
+        self.run_at(at(20, 6, 55))
+        self.finder.batches = []
+        self.run_at(at(21, 6, 55))
+        self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 20일", "주간 주목 논문 1편 · 12월 14~20일"])
+        for mail in self.sender.sent:
+            self.assertIn("ChatGPT 9/10", mail.html)
+        self.assertIn("piRNA</b> 표적 인식", self.sender.sent[1].html)
+
+    def test_any_branch(self):
+        """작업 갈래의 이름은 AI 마다 다르다. 저장소에서 일하는 AI 의 파일도, 채팅 답 모양의 파일도 받는다."""
+        self.run_at(at(14, 4, 23))
+        self.t.push_review("chatgpt/2026-12-14", "2026-12-14", self.answer("daily-2026-12-14"))
+        self.assertEqual(self.pending(14), ["daily-2026-12-14"])       # 이름이 날짜뿐인 답은 옮긴 뒤에야 끝난 것으로 봄
+        ctx = self.run_at(at(14, 5, 40))
+        self.assertIn("ChatGPT 요약 도착: daily-2026-12-14", ctx.report)
+        self.assertEqual((self.pending(14), self.t.remote_branches()), ([], ["data", "main"]))
+
+        got = self.store(14).review("daily-2026-12-14")["sections"][0]
+        data = {"by": "Gemini (Antigravity)", "sections": [{k: got[k] for k in ("theme", "scores", "summaries")}]}
+        self.t.push_review("ai/daily-2026-12-14", "daily-2026-12-14", data)
+        ctx = self.run_at(at(14, 6, 55))
+        self.assertIn("Gemini 요약 도착: daily-2026-12-14", ctx.report)
+        self.assertIn("Gemini 9/10", self.sender.sent[0].html)
+
+    def test_main_moves_while_cleaning_up(self):
+        """답을 지우는 사이 주인이 main 을 고쳤으면, 그 커밋을 살리고 다시 지운다."""
+        self.run_at(at(14, 4, 23))
+        self.t.push_review("main", "2026-12-14", self.answer("daily-2026-12-14"))
+        real, clone = review.commit_onto, self.t.tmp / "clone-main"
+        edits = iter([{"config.toml": "send_time = \"07:00\"\n"}])
+
+        def meanwhile(repo, base, files, message):
+            for name, text in next(edits, {}).items():
+                (clone / name).write_text(text, encoding="utf-8")
+                for args in (("add", "-A"), ("commit", "-q", "-m", "주인이 고침"), ("push", "-q", "origin", "main")):
+                    sh("git", "-c", "user.name=o", "-c", "user.email=o@example.com", "-c", "commit.gpgsign=false", *args, cwd=clone)
+            return real(repo, base, files, message)
+        with mock.patch.object(review, "commit_onto", meanwhile), mock.patch.object(review.time, "sleep"):
+            self.run_at(at(14, 5, 40))
+        self.assertEqual(sorted(self.t.remote_files("main")), [".gitignore", "config.toml", "관심사.md"])
 
 
 if __name__ == "__main__":

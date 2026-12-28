@@ -92,10 +92,10 @@ class WakeTest(unittest.TestCase):
         self.assertIn("깨우지 못했습니다: 권한 없음", self.collect(FakeGitHub(error="권한 없음")))
 
     def test_outside_window(self):
-        for hh, mm in ((3, 37), (7, 0), (21, 37)):
+        for hh, mm in ((7, 0), (12, 0), (21, 37)):
             now = NOW.replace(hour=hh, minute=mm)
             github = FakeGitHub()
-            self.assertIn("모으는 시간(04:00~07:00)이 아니어서", self.collect(github, now))
+            self.assertIn("모으는 시간(00:00~07:00)이 아니어서", self.collect(github, now))
             self.assertEqual(github.dispatched, [])
             self.assertFalse(wake.collecting(Store(open_data(self.t.repo), now.date()), self.cfg, now))
         self.assertTrue(wake.collecting(Store(open_data(self.t.repo), NOW.date()), self.cfg, NOW))

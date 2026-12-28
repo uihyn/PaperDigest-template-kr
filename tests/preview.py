@@ -1,4 +1,4 @@
-"""메일 미리보기: 시험용 논문으로 매일(요약 있는 날·없는 날)·주간 메일과 메일 창구 답장 HTML 을 preview/ 에 만든다.
+"""메일 미리보기: 시험용 논문으로 매일(요약 있는 날·없는 날·요약본)·주간 메일과 메일 창구 답장 HTML 을 preview/ 에 만든다.
 
   python3 tests/preview.py
 
@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from helpers import INTERESTS, ROOT, FakeSearcher, sample_config, sample_interests, sample_papers  # noqa: E402
 
-from paperdigest import impact, interests, lookup, mailcmd, periods, render, review  # noqa: E402
+from paperdigest import ask, impact, interests, lookup, mailcmd, periods, render, review  # noqa: E402
 from paperdigest.edit import InterestsDoc  # noqa: E402
 from paperdigest.inbox import Outcome  # noqa: E402
 from paperdigest.match import Matcher  # noqa: E402
@@ -34,7 +34,7 @@ def example() -> render.Mail:
         "conclusions": ["PINK1 활성이 손상된 미토콘드리아를 없애는 속도를 정한다."],
         "results": ["사람 신경세포에서 PINK1 활성을 절반으로 낮추자 미토파지가 두 배 넘게 느려졌다.",
                     "Parkin 을 늘려도 느려진 속도는 돌아오지 않았다.", "PINK1 을 다시 넣자 하루 안에 회복되었다."],
-        "relevance": ["내 연구 주장 1(PINK1 활성이 먼저 필요함)을 뒷받침한다."]}}
+        "relevance": ["내 연구 주장 1(PINK1 활성이 먼저 필요함)을 뒷받침한다."]}, "by": "Claude"}
     return render.daily([p], profile, sample_config(), dt.date(2026, 12, 18), "12월 21일 (월) 주간 주목 논문",
                         reviews={p.key: result})
 
@@ -54,7 +54,11 @@ def main() -> None:
             papers.append(p)
     journals = impact.Journals(ROOT, {}, dt.date(2026, 12, 16))
     journals.label(papers)
-    daily = render.daily(papers, profile, cfg, dt.date(2026, 12, 16), "12월 21일 (월) 주간 주목 논문")
+
+    def attached(name: str) -> ask.Ask:         # 요약 없이 나가는 메일에 붙는 부탁 파일
+        return ask.Ask(f"papers-for-ai-{name}.txt", "", f"https://github.com/OWNER/paper-digest/new/main?filename=review/{name}.json")
+    daily = render.daily(papers, profile, cfg, dt.date(2026, 12, 16), "12월 21일 (월) 주간 주목 논문",
+                         ask=attached("daily-2026-12-16"))
     (out / "daily.html").write_text(daily.html, encoding="utf-8")
 
     period = periods.parse_id("weekly-2026-12-21")
@@ -86,17 +90,18 @@ def main() -> None:
                     "papers": ["PPR:PPR1100001"]}]}
     sec_obj = review.Section(period, profile, papers)
     picks = review.choose(sec_obj, review.scores_of(sec), cfg.weekly, cfg.must_read_score)
-    weekly = render.periodic(period, profile, cfg, papers, sec, picks)
+    weekly = render.periodic(period, profile, cfg, papers, sec, picks, by="Gemini")
     (out / "weekly.html").write_text(weekly.html, encoding="utf-8")
-    fallback = render.periodic(period, profile, cfg, papers, None, [])
+    fallback = render.periodic(period, profile, cfg, papers, None, [], ask=attached(period.id))
     (out / "weekly-fallback.html").write_text(fallback.html, encoding="utf-8")
 
-    # 매일 메일, Claude 요약이 온 날 (주간과 같은 점수·요약을 그대로 씀)
-    reviews = {k: {"score": v["score"], "reason": v["reason"], "summary": sec["summaries"].get(k)}
+    # 매일 메일, AI 요약이 온 날 (주간과 같은 점수·요약을 그대로 씀)과 요약 없이 보낸 뒤 온 날
+    reviews = {k: {"score": v["score"], "reason": v["reason"], "summary": sec["summaries"].get(k), "by": "ChatGPT"}
                for k, v in sec["scores"].items()}
-    daily_review = render.daily(papers, profile, cfg, dt.date(2026, 12, 16), "12월 21일 (월) 주간 주목 논문",
-                                reviews=reviews)
+    daily_review, daily_again = (render.daily(papers, profile, cfg, dt.date(2026, 12, 16), "12월 21일 (월) 주간 주목 논문",
+                                              reviews=reviews, again=again) for again in (False, True))
     (out / "daily-review.html").write_text(daily_review.html, encoding="utf-8")
+    (out / "daily-again.html").write_text(daily_again.html, encoding="utf-8")
 
     # 메일 창구 답장: 키워드·저자 더하기 + 찾기
     now = dt.datetime(2026, 12, 16, 10, 47, tzinfo=dt.timezone(dt.timedelta(hours=9)))
@@ -123,9 +128,10 @@ def main() -> None:
     (out / "reply-help.html").write_text(helped.html, encoding="utf-8")
     shown = example()
     (out / "example.html").write_text(shown.html, encoding="utf-8")
-    for mail in (daily, daily_review, weekly, fallback, answer, helped, shown):
+    for mail in (daily, daily_review, daily_again, weekly, fallback, answer, helped, shown):
         print(mail.subject)
-    print(f"→ {out}/daily.html, daily-review.html, weekly.html, weekly-fallback.html, reply.html, reply-help.html, example.html")
+    print(f"→ {out}/daily.html, daily-review.html, daily-again.html, weekly.html, weekly-fallback.html, reply.html, reply-help.html, "
+          "example.html")
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import re
 import unittest
 
 from paperdigest import periods, render
+from paperdigest.ask import Ask
 from paperdigest.match import Matcher
 from paperdigest.models import Author, Impact, Paper
 
@@ -81,7 +82,7 @@ class ImpactTest(unittest.TestCase):
         self.assertIn("2025년 공식 값 (Journal Impact Factor). '추정 IF'는", self.note(official, guess))
         self.assertTrue(self.note(guess).startswith("IF · '추정 IF'는"))
         self.assertNotIn("새 IF 가 나왔으니", self.note(official))
-        self.assertIn("새 IF 가 나왔으니 Claude 에게 '학술지-IF.md 를 올해 IF 로 고쳐 줘'", self.note(official, day=dt.date(2027, 7, 1)))
+        self.assertIn("새 IF 가 나왔으니 AI 에게 '학술지-IF.md 를 올해 IF 로 고쳐 줘'", self.note(official, day=dt.date(2027, 7, 1)))
         self.assertNotIn("새 IF 가 나왔으니", self.note(guess, day=dt.date(2027, 7, 1)))
 
 
@@ -111,18 +112,18 @@ class MailTest(unittest.TestCase):
         empty = render.daily([], self.profile, self.cfg, dt.date(2026, 12, 18), test=True)
         self.assertEqual(empty.subject, "[시험] 일일 새 논문 없음 · 12월 18일")
 
-    def reviewed(self, first: int, second: int, summaries: int = 2, noted: bool = False):
-        """시험 논문 두 편을 Claude 가 평가한 것처럼 만든 매일 메일 (noted=False 면 주목 저자가 없는 논문으로)."""
+    def reviewed(self, first: int, second: int, summaries: int = 2, noted: bool = False, by: tuple = ("Claude", "Claude"), **kw):
+        """시험 논문 두 편을 AI 가 평가한 것처럼 만든 매일 메일 (noted=False 면 주목 저자가 없는 논문으로)."""
         papers = copy.deepcopy(self.papers)
         for p in papers:
             p.themes[""].noted = p.themes[""].noted if noted else []
         body = {"basis": "abstract", "conclusions": ["PRG-1 은 불일치를 허용한다."], "results": ["piRNA 결과."],
                 "relevance": ["주장 1 을 지지한다."]}
         self.assertEqual(len(papers), 2)
-        reviews = {p.key: {"score": s, "reason": f"이유 {s}", "summary": body if i < summaries and (s >= 4 or noted) else None}
-                   for i, (p, s) in enumerate(zip(papers, (first, second)))}
+        reviews = {p.key: {"score": s, "reason": f"이유 {s}", "summary": body if i < summaries and (s >= 4 or noted) else None, "by": who}
+                   for i, (p, s, who) in enumerate(zip(papers, (first, second), by))}
         return render.daily(papers, self.profile, self.cfg, dt.date(2026, 12, 18), "12월 21일 (월) 주간 주목 논문",
-                            reviews=reviews)
+                            reviews=reviews, **kw)
 
     def test_daily_reviewed(self):
         mail = self.reviewed(9, 5)
@@ -137,25 +138,56 @@ class MailTest(unittest.TestCase):
         self.assertIn('opacity:0;">PRG-1 은 불일치를 허용한다. / ', html)                  # 받은편지함 미리보기는 결론부터
         self.assertIn("   ◆ PRG-1 은 불일치를 허용한다.", mail.text)
 
+    def test_any_ai(self):
+        """점수 앞, 요약 근거, 설명, 꼬리말에 평가한 AI 의 이름이 그대로 나온다."""
+        mail = self.reviewed(9, 5, by=("ChatGPT", "ChatGPT"))
+        for text in ("ChatGPT 9/10", "초록 (ChatGPT 요약)", "점수·결론·관련성은 ChatGPT 가", "ChatGPT 평가가 높은 순",
+                     "<b>평가·요약</b> · ChatGPT · 10점 만점", "내 연구와의 관련성", "<b>평가</b> · 이유 9"):
+            self.assertIn(text, mail.html)
+        self.assertIn("ChatGPT 9/10", mail.text)
+        self.assertNotIn("Claude", mail.html + mail.text)
+        self.assertIn("점수·결론·관련성은 Gemini·Claude 가", self.reviewed(9, 5, by=("Gemini", "Claude")).html)     # 며칠 치를 모아 보낼 때
+
+    def test_daily_again(self):
+        """요약 없이 나간 뒤에 온 채팅 답: 제목과 맨 위 한 줄로 요약본임을 알린다."""
+        mail = self.reviewed(9, 5, by=("Gemini", "Gemini"), again=True)
+        self.assertEqual(mail.subject, "일일 새 논문 요약본 2편 · 12월 18일")
+        self.assertIn("요약 없이 먼저 보낸 메일의 <b>요약본</b>입니다. 그 뒤에 온 Gemini 의 답을", mail.html)
+
+    def test_ask_box(self):
+        """요약 없이 나가는 메일: 첨부 파일을 채팅에 올리는 법과, 답을 메일로도 받는 법."""
+        ask = Ask("papers-for-ai-daily-2026-12-18.txt", "부탁 글", "https://github.com/o/r/new/main?filename=review/daily-2026-12-18.json")
+        daily = render.daily(self.papers, self.profile, self.cfg, dt.date(2026, 12, 18), "12월 21일 (월) 주간 주목 논문", ask=ask)
+        week = render.periodic(periods.parse_id("weekly-2026-12-21"), self.profile, self.cfg, self.papers, None, [], ask=ask)
+        for mail in (daily, week):
+            self.assertEqual(mail.attachments, [(ask.name, "부탁 글".encode(), "text/plain")])
+            for text in (ask.name, "첨부 파일에 적힌 대로 해 줘", "메일용으로 줘"):
+                self.assertIn(text, mail.html)
+                self.assertIn(text, mail.text)
+            self.assertIn('href="https://github.com/o/r/new/main?filename=review/daily-2026-12-18.json"', mail.html)
+        self.assertIn("한 주의 논문은 12월 21일 (월) 주간 주목 논문 메일에서 다시 추려 보냅니다", daily.html)
+        unknown = render.daily(self.papers, self.profile, self.cfg, dt.date(2026, 12, 18), ask=Ask(ask.name, "글", ""))
+        self.assertNotIn("메일용으로 줘", unknown.html + unknown.text)                     # 저장소 주소를 모르면 붙여 넣기는 권하지 않음
+        plain = render.daily(self.papers, self.profile, self.cfg, dt.date(2026, 12, 18))
+        self.assertEqual((plain.attachments, "AI 요약 받기" in plain.html), ([], False))
+
     def test_impact_and_places_everywhere(self):
-        """카드·한 줄 목록·글자만 있는 판·Claude 채팅용 파일에 모두 IF 가 보이고, 소속은 저자를 보이는 곳에."""
+        """카드·한 줄 목록·글자만 있는 판에 모두 IF 가 보이고, 소속은 저자를 보이는 곳에 (채팅용 첨부 파일은 test_ask.py)."""
         papers = copy.deepcopy(self.papers)
         papers[0].impact = Impact("15.0", 2025)
         week = periods.parse_id("weekly-2026-12-21")
         fallback = render.periodic(week, self.profile, self.cfg, papers, None, [])
-        chat = fallback.attachments[0][1].decode("utf-8")
         sec = {"theme": "", "scores": {p.key: {"score": 3, "reason": "이유"} for p in papers}}
         listed = render.periodic(week, self.profile, self.cfg, papers, sec, [])       # 모두 '함께 평가한 논문' 한 줄로
         daily = render.daily(papers, self.profile, self.cfg, dt.date(2026, 12, 18))
-        for text in (daily.html, daily.text, fallback.html, fallback.text, chat):
+        for text in (daily.html, daily.text, fallback.html, fallback.text):
             self.assertIn("IF 15.0", text)
             self.assertIn("University of Chicago, USA", text)
         self.assertIn("<i>Nucleic Acids Res</i> · IF 15.0 · 이유", listed.html)
         for mail in (daily, fallback, listed):
             self.assertIn("2025년 공식 값", mail.html)
-        self.assertIn("학술지 IF 와 저자 소속은 점수에 넣지 마", render.chat_prompt(week, self.cfg, "x.txt"))
 
-    def test_daily_order_follows_claude(self):
+    def test_daily_order_follows_review(self):
         mail = self.reviewed(2, 8)                                                   # 관심사 점수가 높아도 무관하면 아래로
         first, second = (p.title for p in self.papers)
         self.assertLess(mail.text.index(second), mail.text.index(first))
@@ -179,14 +211,14 @@ class MailTest(unittest.TestCase):
         self.assertIn("초록 발췌 (AI 요약 아님)", mail.html)
         key = self.papers[0].key
         one = render.daily(self.papers, self.profile, self.cfg, dt.date(2026, 12, 18),
-                           reviews={key: {"score": 8, "reason": "이유", "summary": None}})
+                           reviews={key: {"score": 8, "reason": "이유", "summary": None, "by": "Claude"}})
         self.assertIn("아직 평가 전인 논문", one.html)                                     # 며칠 치를 모아 보낼 때
 
     def test_daily_missing_summary_note(self):
         def html(missing):
             return render.daily(self.papers, self.profile, self.cfg, dt.date(2026, 12, 18), missing=missing).html
-        self.assertIn("오늘은 Claude 요약이 제시간에 오지 않아", html(True))
-        self.assertNotIn("제시간에 오지 않아", html(False))
+        self.assertIn("오늘은 Gemini 요약이 제시간에 오지 않아", html("Gemini"))
+        self.assertNotIn("제시간에 오지 않아", html(""))
 
     def test_periodic(self):
         week = periods.parse_id("weekly-2026-12-21")
@@ -197,7 +229,7 @@ class MailTest(unittest.TestCase):
         mail = render.periodic(week, self.profile, self.cfg, self.papers, sec, [key])
         self.assertEqual(mail.subject, "주간 주목 논문 1편 · 12월 14~20일")
         self.assertIn("12월 21일 (월) · 주간 주목 논문", mail.html)
-        self.assertIn(f"{render.MARK}PRG-1</span> 은 불일치를 허용한다.", mail.html)   # Claude 가 쓴 결론
+        self.assertIn(f"{render.MARK}PRG-1</span> 은 불일치를 허용한다.", mail.html)   # AI 가 쓴 결론
         self.assertIn(f"{render.BOLD}piRNA</b> 결과.", mail.html)
         self.assertIn(f"{render.BOLD}22G-RNA</b> 와 이어진다.", mail.html)
         self.assertIn(f"{render.BOLD}PRG-1</b> 표적 규칙", mail.html)                 # 평가 이유
@@ -205,8 +237,9 @@ class MailTest(unittest.TestCase):
         fallback = render.periodic(week, self.profile, self.cfg, self.papers, None, [])
         self.assertEqual(fallback.subject, f"주간 주목 논문 후보 {min(len(self.papers), 5)}편 · 12월 14~20일")
         self.assertIn("주간 주목 논문 후보", fallback.html)
-        self.assertIn("관심사 점수: ", fallback.attachments[0][1].decode("utf-8"))
-        self.assertRegex(fallback.attachments[0][1].decode("utf-8"), r"관심사 점수: \d+/20")
+        self.assertIn("AI 요약 없이 관심사 점수로 고른 후보입니다", fallback.html)
+        waited = render.periodic(week, self.profile, self.cfg, self.papers, None, [], by="Gemini")
+        self.assertIn("Gemini 요약이 18:00까지 오지 않아", waited.html)                     # 늘 오던 요약을 저녁까지 기다린 때
 
         quarter = periods.parse_id("quarterly-2027-01-01")
         none = render.periodic(quarter, self.profile, self.cfg, self.papers, {"theme": "", "scores": {}}, [])
