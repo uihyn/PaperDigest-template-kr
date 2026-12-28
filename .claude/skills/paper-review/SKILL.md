@@ -1,11 +1,11 @@
 ---
 name: paper-review
-description: 논문 메일(paper-digest)의 일일 메일과 정기 메일(주간·월간·분기) 후보를 내 연구 기준 0~10점으로 평가하고 뽑힌 논문을 핵심 결론·주요 결과·내 연구와의 관련성으로 요약해 review/<이름>.json 으로 올릴 때(Claude, Gemini 등 저장소에서 일하는 AI 의 예약 작업), papers-for-ai 첨부 파일이나 메일을 채팅에서 정리할 때 사용 (관심사.md 를 채우거나 검토·고칠 때는 interests 스킬)
+description: 논문 메일(PaperDigest)의 일일 메일과 정기 메일(주간·월간·분기) 후보를 내 연구 기준 0~10점으로 평가하고 뽑힌 논문을 핵심 결론·주요 결과·내 연구와의 관련성으로 요약해 review/<이름>.json 으로 올릴 때(Claude, Gemini 등 저장소에서 일하는 AI 의 예약 작업), papers-for-ai 첨부 파일이나 메일을 채팅에서 정리할 때 사용 (관심사.md 를 채우거나 검토·고칠 때는 interests 스킬)
 ---
 
 # 논문 메일: 평가와 요약
 
-이 저장소(paper-digest)는 GitHub Actions 로 매일 새 논문을 모아 메일로 보냅니다. 메일에 실을 논문의 평가·요약은 API 없이,
+이 저장소(PaperDigest)는 GitHub Actions 로 매일 새 논문을 모아 메일로 보냅니다. 메일에 실을 논문의 평가·요약은 API 없이,
 저장소 주인이 쓰는 AI(Claude, ChatGPT, Gemini)의 구독이나 채팅이 맡습니다 (API 키나 API 호출 코드를 넣지 않습니다).
 
 | 메일 | 받는 날 (07:00) | 다루는 논문 | 요약할 논문 (기본) |
