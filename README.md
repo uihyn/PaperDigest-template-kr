@@ -79,7 +79,7 @@ GitHub 는 이 프로그램을 보관하고 매일 대신 실행해 주는 곳�
 
 - 남이 만들어 둔 저장소의 파일을 그대로 담아 **새 저장소**를 만들어 주는 GitHub 의 기능입니다. 무료입니다.
 - 만든 뒤에는 서로 이어져 있지 않습니다. 내가 무엇을 고치거나 지워도 남에게 영향이 없고, 공유용 저장소가 바뀌어도 내 것은 그대로입니다.
-- 비슷해 보이는 **Fork** 는 누르지 마세요. 원본에 딸린 사본이라 공개 범위를 따로 바꿀 수 없고, 비공개 저장소의 사본은 초대가 끝나면 지워집니다.
+- 비슷해 보이는 **Fork** 는 누르지 마세요. 공개 저장소를 Fork 한 사본은 언제나 공개입니다. 거기에 적은 내 관심사를 누구나 볼 수 있고, 비공개로 바꿀 수도 없습니다.
 
 </details>
 
@@ -338,15 +338,16 @@ AI 가 새 논문을 내 연구 기준으로 평가해 점수, 핵심 결론, �
 
 | 쓰는 AI | 요약이 오는 곳 | 매일 내가 할 일 |
 |---|---|---|
-| **Claude** (Pro 이상) | 아침 메일 | 없음 |
+| **Claude** (Pro 이상, Team 포함) | 아침 메일 | 없음 |
 | **Gemini** (Google AI Pro, Ultra) | 아침 메일 | 없음 |
 | **ChatGPT** (유료 요금제) | 아침 메일이나 ChatGPT 대화 | 없음 (저장해도 되는지 물으면 허락) |
 | **무료 계정** (셋 다 됩니다) | AI 채팅, 원하면 메일로도 | 메일에 붙은 파일을 채팅에 올리기 |
 
 **어떤 AI 를 쓰나요?** 하나만 고르세요. 나중에 바꿔도 됩니다.
 
-<details><summary>👉 <b>Claude 구독이 있어요</b> (Pro 이상)</summary>
+<details><summary>👉 <b>Claude 구독이 있어요</b> (Pro 이상, Team 포함)</summary>
 
+- [ ] **Team·Enterprise 요금제만:** 조직 관리자(Owner)에게 [Connectors](https://claude.ai/admin-settings/connectors) 의 **GitHub** 와 [Capabilities](https://claude.ai/admin-settings/capabilities) 의 **Remote sessions → Scheduled tasks** 를 켜 달라고 합니다. 이미 켜져 있으면 넘어갑니다.
 - [ ] [Claude Code](https://claude.ai/code)에 로그인하고, GitHub 연결 안내가 나오면 따라가서 **Authorize** 를 누릅니다.
 - [ ] [Claude 앱 설치 화면](https://github.com/apps/claude/installations/new)에서 내 계정을 고르고, **Only select repositories** 에서 `PaperDigest` 를 골라 **Install** 을 누릅니다.
 - [ ] [예약 작업 화면](https://claude.ai/code/routines)에서 **New task**(또는 **New**)를 누릅니다. **Set up manually** 가 보이면 그것을 고릅니다.
@@ -462,7 +463,7 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 - **Claude**
   - **History** 에 경고가 뜨면 위의 GitHub 연결과 앱 설치에서 `PaperDigest` 를 골랐는지 확인하고 **Run now** 를 다시 누릅니다.
   - 모델은 기본값(Opus)을 씁니다. Fable 은 요금제에 따라 추가 요금(usage credits)으로 잡혀 작업이 꺼질 수 있습니다.
-  - **Team·Enterprise** 계정이면 조직 관리자가 [관리 설정](https://claude.ai/admin-settings)에서 먼저 켜 줘야 합니다: **Claude Code → Cloud sessions**, **Capabilities → Remote sessions → Scheduled tasks**, **Connectors → GitHub**.
+  - **Team·Enterprise** 요금제에서 `GitHub access is required for Claude Code cloud sessions` 가 나오면 조직 관리자가 GitHub 커넥터를 아직 켜지 않은 것입니다. 켠 뒤에 [Claude Code](https://claude.ai/code)를 새로 고칩니다. 그래도 안 되면 [Claude Code 관리 설정](https://claude.ai/admin-settings/claude-code)의 **Cloud sessions** 도 켜져 있는지 물어봅니다.
 - **Gemini**
   - **Automations** 를 쓸 수 없다고 나오면 요금제를 봅니다. 무료와 Google AI Plus 에서는 예약할 수 없습니다. 회사·학교 계정으로는 GitHub 를 연결할 수 없습니다.
   - `ai/test` 를 올리지 못했으면 Antigravity 의 플러그인 목록에서 **GitHub** 를 설치하고 다시 해 봅니다.
@@ -482,6 +483,7 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 | 메일 시각, 편수, 받는 사람 바꾸기 | [설정 바꾸기](docs/사용법.md#설정-바꾸기) |
 | 메일이 안 오거나 이상할 때 | [문제가 생기면](docs/사용법.md#문제가-생기면) |
 | 동료에게도 알려 주기 | [다른 사람에게 나눠 주기](docs/사용법.md#다른-사람에게-나눠-주기) |
+| 잠시 멈추거나 그만두기 | [멈추기와 그만두기](docs/사용법.md#멈추기와-그만두기) |
 
 ## 이 저장소에 든 것
 
