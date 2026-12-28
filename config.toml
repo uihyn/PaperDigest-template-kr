@@ -10,9 +10,9 @@ enabled = true
 max_cards = 15             # 카드로 보여 줄 최대 편수 (넘는 논문은 제목만)
 min_card_score = 3         # 관심사 점수(20점 만점)가 이보다 낮은 논문은 제목만
 send_when_empty = false    # 새 논문이 없는 날도 보낼지
-summaries = 10             # Claude 예약 작업이 하루에 요약할 최대 편수. 0 이면 요약하지 않음 (요약이 없는 날은 초록에서 고른 문장으로 보냄)
+summaries = 10             # AI(Claude, ChatGPT, Gemini)가 하루에 요약할 최대 편수. 0 이면 일일 메일은 요약하지 않음 (요약이 없는 날은 초록에서 고른 문장으로 보냄)
 
-[weekly]                   # 주간 주목 논문: 지난주 꼭 볼 논문 (Claude 평가·요약)
+[weekly]                   # 주간 주목 논문: 지난주 꼭 볼 논문 (AI 평가·요약)
 enabled = true
 weekday = "월"
 papers = "2-5"
@@ -25,10 +25,10 @@ papers = "3-10"
 enabled = true
 papers = "10"
 
-[review]                   # 정기 메일의 Claude 평가·요약
-must_read_score = 7        # 꼭 볼 논문 기준 (Claude 0~10점). 넘는 논문이 모자라면 다음 점수 순으로 채움 (4점 이상만)
-wait_until = "18:00"       # 받는 날 이 시각까지 Claude 요약이 없으면 요약 없이 후보 메일을 먼저 보냄
-candidates = 40            # Claude 가 평가할 최대 후보 수
+[review]                   # 정기 메일의 AI 평가·요약
+must_read_score = 7        # 꼭 볼 논문 기준 (AI 0~10점). 넘는 논문이 모자라면 다음 점수 순으로 채움 (4점 이상만)
+wait_until = "18:00"       # 받는 날 AI 요약을 기다리는 시각. 이때까지 없으면 후보 메일을 먼저 보냄 (요약을 받아 본 적이 없으면 기다리지 않고 아침에 보냄)
+candidates = 40            # AI 가 평가할 최대 후보 수
 full_text = 10             # 전문을 미리 받아 둘 상위 후보 수
 
 [search]
