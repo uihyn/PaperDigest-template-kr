@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 366" width="480" height="366" role="img">
+  <title>프로그램 실행하기</title>
+  <desc>논문 메일 실행 화면에서 Run workflow 를 누르고, 할 일을 고른 뒤 초록 Run workflow 를 누르면, 잠시 뒤 목록에 새 줄이 생깁니다.</desc>
+  <style>
+    text { font: 14px -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; fill: #1f2328 }
+    .bold { font-weight: 600 }
+    .small { font-size: 12.5px }
+    .soft { fill: #59636e }
+    .link { fill: #0969da }
+    .on { fill: #fff; font-weight: 600 }
+    .mid { text-anchor: middle }
+    .end { text-anchor: end }
+    .page { fill: #f6f8fa; stroke: #d0d7de }
+    .window { fill: #fff; stroke: #d0d7de }
+    .field { fill: #fff; stroke: #8c959f }
+    .plain { fill: #f6f8fa; stroke: #d0d7de }
+    .line { stroke: #d0d7de }
+    .blank { fill: #e6eaef }
+    .arrow { fill: #59636e }
+    .go { fill: #1f883d }
+    .press { fill: none; stroke: #bc4c00; stroke-width: 2.5 }
+    .step { fill: #bc4c00 }
+  </style>
+  <rect class="page" x=".5" y=".5" width="479" height="365" rx="10"/>
+
+  <!-- 논문 메일 실행 화면 -->
+  <text x="14" y="24" class="bold small soft">논문 메일 실행 화면</text>
+  <rect class="window" x="12" y="34" width="456" height="320" rx="8"/>
+  <text x="28" y="62" class="bold">논문 메일</text>
+  <text x="98" y="62" class="small link">paper-digest.yml</text>
+  <rect class="plain" x="28" y="78" width="424" height="48" rx="6"/>
+  <rect class="blank" x="42" y="98" width="170" height="9" rx="4"/>
+  <rect class="plain" x="302" y="86" width="142" height="32" rx="6"/>
+  <text x="365" y="107" class="mid">Run workflow</text>
+  <path class="arrow" d="M422 99 h10 l-5 6 z"/>
+  <rect class="press" x="298" y="82" width="150" height="40" rx="9"/>
+  <circle class="step" cx="282" cy="102" r="11"/>
+  <text x="282" y="107" class="mid on">1</text>
+  <rect class="window" x="230" y="134" width="214" height="156" rx="8"/>
+  <text x="244" y="158" class="small soft">Use workflow from</text>
+  <circle class="step" cx="254" cy="181" r="10"/>
+  <text x="254" y="185.5" class="mid on small">2</text>
+  <text x="270" y="186" class="bold small">할 일</text>
+  <rect class="field" x="244" y="194" width="186" height="32" rx="6"/>
+  <text x="256" y="215">점검</text>
+  <path class="arrow" d="M408 207 h10 l-5 6 z"/>
+  <rect class="go" x="244" y="242" width="120" height="32" rx="6"/>
+  <text x="304" y="263" class="mid on">Run workflow</text>
+  <rect class="press" x="240" y="238" width="128" height="40" rx="9"/>
+  <circle class="step" cx="384" cy="258" r="11"/>
+  <text x="384" y="263" class="mid on">3</text>
+  <text x="212" y="206" class="end small">처음에는 점검,</text>
+  <text x="212" y="225" class="end small">그다음에는 지금 보내기</text>
+  <path class="line" d="M12 302 h456"/>
+  <circle class="step" cx="39" cy="328" r="11"/>
+  <text x="39" y="333" class="mid on">4</text>
+  <circle cx="70" cy="328" r="7" fill="none" stroke="#bf8700" stroke-width="3"/>
+  <text x="86" y="333" class="bold">논문 메일</text>
+  <text x="452" y="333" class="end small">잠시 뒤 새로 생긴 줄을 누릅니다</text>
+</svg>

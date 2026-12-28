@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 420" width="480" height="420" role="img">
+  <title>고친 파일 저장하기</title>
+  <desc>파일을 고친 뒤 오른쪽 위 Commit changes... 를 누르고, 뜬 창에서 Commit changes 를 한 번 더 누르면 저장됩니다.</desc>
+  <style>
+    text { font: 14px -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; fill: #1f2328 }
+    .bold { font-weight: 600 }
+    .small { font-size: 12.5px }
+    .soft { fill: #59636e }
+    .link { fill: #0969da }
+    .on { fill: #fff; font-weight: 600 }
+    .mid { text-anchor: middle }
+    .end { text-anchor: end }
+    .page { fill: #f6f8fa; stroke: #d0d7de }
+    .window { fill: #fff; stroke: #d0d7de }
+    .field { fill: #fff; stroke: #8c959f }
+    .line { stroke: #d0d7de }
+    .arrow { fill: #59636e }
+    .go { fill: #1f883d }
+    .press { fill: none; stroke: #bc4c00; stroke-width: 2.5 }
+    .step { fill: #bc4c00 }
+  </style>
+  <rect class="page" x=".5" y=".5" width="479" height="419" rx="10"/>
+
+  <!-- 관심사.md 고치기 화면 -->
+  <text x="14" y="24" class="bold small soft">관심사.md 고치기 화면</text>
+  <rect class="window" x="12" y="34" width="456" height="172" rx="8"/>
+  <text x="28" y="67"><tspan class="link">paper-digest / </tspan><tspan class="bold">관심사.md</tspan></text>
+  <rect class="go" x="306" y="46" width="146" height="32" rx="6"/>
+  <text x="379" y="67" class="mid on">Commit changes...</text>
+  <rect class="press" x="302" y="42" width="154" height="40" rx="9"/>
+  <circle class="step" cx="286" cy="62" r="11"/>
+  <text x="286" y="67" class="mid on">2</text>
+  <path class="line" d="M12 92 h456"/>
+  <text x="36" y="118" class="mid small soft">1</text>
+  <text x="56" y="118" class="small"># 내 관심사</text>
+  <text x="36" y="137" class="mid small soft">2</text>
+  <text x="36" y="156" class="mid small soft">3</text>
+  <text x="56" y="156" class="small">## 키워드</text>
+  <text x="36" y="175" class="mid small soft">4</text>
+  <text x="56" y="175" class="small">- mitophagy, mitochondrial autophagy</text>
+  <text x="36" y="194" class="mid small soft">5</text>
+  <text x="56" y="194" class="small">- PINK1, Parkin</text>
+  <circle class="step" cx="180" cy="113" r="11"/>
+  <text x="180" y="118" class="mid on">1</text>
+  <text x="198" y="118" class="small">여기를 고치거나 새로 붙여 넣습니다</text>
+  <path class="arrow" d="M233 214 h14 l-7 8 z"/>
+
+  <!-- 이어서 뜨는 창 -->
+  <text x="14" y="244" class="bold small soft">이어서 뜨는 창</text>
+  <rect class="window" x="60" y="254" width="360" height="152" rx="8"/>
+  <text x="76" y="281" class="bold">Commit changes</text>
+  <text x="76" y="306" class="bold small">Commit message</text>
+  <rect class="field" x="76" y="314" width="328" height="30" rx="6"/>
+  <text x="88" y="334" class="soft">Update 관심사.md</text>
+  <text x="392" y="334" class="end small soft">그대로 둡니다</text>
+  <rect class="go" x="262" y="362" width="142" height="30" rx="6"/>
+  <text x="333" y="382" class="mid on">Commit changes</text>
+  <rect class="press" x="258" y="358" width="150" height="38" rx="9"/>
+  <circle class="step" cx="242" cy="377" r="11"/>
+  <text x="242" y="382" class="mid on">3</text>
+</svg>

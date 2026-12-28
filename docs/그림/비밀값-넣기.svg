@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 402" width="480" height="402" role="img">
+  <title>비밀값 넣기</title>
+  <desc>Name 에 정해진 이름을, Secret 에 값을 넣고 Add secret 을 누릅니다. DIGEST_TO, SMTP_USER, SMTP_PASSWORD 로 세 번 되풀이합니다.</desc>
+  <style>
+    text { font: 14px -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; fill: #1f2328 }
+    .bold { font-weight: 600 }
+    .small { font-size: 12.5px }
+    .soft { fill: #59636e }
+    .on { fill: #fff; font-weight: 600 }
+    .mid { text-anchor: middle }
+    .page { fill: #f6f8fa; stroke: #d0d7de }
+    .window { fill: #fff; stroke: #d0d7de }
+    .field { fill: #fff; stroke: #8c959f }
+    .line { stroke: #d0d7de }
+    .go { fill: #1f883d }
+    .press { fill: none; stroke: #bc4c00; stroke-width: 2.5 }
+    .step { fill: #bc4c00 }
+  </style>
+  <rect class="page" x=".5" y=".5" width="479" height="401" rx="10"/>
+
+  <!-- 새 비밀값 화면 -->
+  <text x="14" y="24" class="bold small soft">새 비밀값 화면</text>
+  <rect class="window" x="12" y="34" width="456" height="218" rx="8"/>
+  <text x="28" y="61" class="bold">Actions secrets / New secret</text>
+  <circle class="step" cx="38" cy="87" r="10"/>
+  <text x="38" y="91.5" class="mid on small">1</text>
+  <text x="54" y="92" class="bold small">Name</text>
+  <rect class="field" x="28" y="100" width="424" height="32" rx="6"/>
+  <text x="40" y="121">DIGEST_TO</text>
+  <circle class="step" cx="38" cy="153" r="10"/>
+  <text x="38" y="157.5" class="mid on small">2</text>
+  <text x="54" y="158" class="bold small">Secret</text>
+  <rect class="field" x="28" y="166" width="424" height="32" rx="6"/>
+  <text x="40" y="187">받을 메일 주소</text>
+  <rect class="go" x="28" y="210" width="110" height="30" rx="6"/>
+  <text x="83" y="230" class="mid on">Add secret</text>
+  <rect class="press" x="24" y="206" width="118" height="38" rx="9"/>
+  <circle class="step" cx="158" cy="225" r="11"/>
+  <text x="158" y="230" class="mid on">3</text>
+
+  <!-- 이렇게 세 번 되풀이합니다 -->
+  <text x="14" y="278" class="bold small soft">이렇게 세 번 되풀이합니다</text>
+  <rect class="window" x="12" y="288" width="456" height="100" rx="8"/>
+  <text x="28" y="314" class="bold small">DIGEST_TO</text>
+  <text x="178" y="314" class="small">논문 메일을 받을 주소</text>
+  <path class="line" d="M28 323 h424"/>
+  <text x="28" y="342" class="bold small">SMTP_USER</text>
+  <text x="178" y="342" class="small">보내는 Gmail 주소</text>
+  <path class="line" d="M28 351 h424"/>
+  <text x="28" y="370" class="bold small">SMTP_PASSWORD</text>
+  <text x="178" y="370" class="small">16자리 앱 비밀번호</text>
+</svg>

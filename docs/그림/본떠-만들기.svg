@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 524" width="480" height="524" role="img">
+  <title>Use this template 으로 내 저장소 만들기</title>
+  <desc>공유용 저장소에서 Use this template, Create a new repository 를 차례로 누르고, 이름과 Private 를 확인한 뒤 Create repository 를 누르면 내 저장소가 생깁니다.</desc>
+  <style>
+    text { font: 14px -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; fill: #1f2328 }
+    .bold { font-weight: 600 }
+    .small { font-size: 12.5px }
+    .soft { fill: #59636e }
+    .link { fill: #0969da }
+    .on { fill: #fff; font-weight: 600 }
+    .mid { text-anchor: middle }
+    .end { text-anchor: end }
+    .page { fill: #f6f8fa; stroke: #d0d7de }
+    .window { fill: #fff; stroke: #d0d7de }
+    .field { fill: #fff; stroke: #8c959f }
+    .plain { fill: #f6f8fa; stroke: #d0d7de }
+    .blank { fill: #e6eaef }
+    .arrow { fill: #59636e }
+    .go { fill: #1f883d }
+    .press { fill: none; stroke: #bc4c00; stroke-width: 2.5 }
+    .step { fill: #bc4c00 }
+  </style>
+  <rect class="page" x=".5" y=".5" width="479" height="523" rx="10"/>
+
+  <!-- 공유용 저장소의 첫 화면 -->
+  <text x="14" y="24" class="bold small soft">공유용 저장소의 첫 화면</text>
+  <rect class="window" x="12" y="34" width="456" height="144" rx="8"/>
+  <text x="28" y="67"><tspan class="link">uihyn / </tspan><tspan class="link bold">paper-digest-template</tspan></text>
+  <rect class="blank" x="28" y="92" width="130" height="9" rx="4"/>
+  <rect class="blank" x="28" y="112" width="170" height="9" rx="4"/>
+  <rect class="blank" x="28" y="132" width="110" height="9" rx="4"/>
+  <rect class="blank" x="28" y="152" width="150" height="9" rx="4"/>
+  <rect class="go" x="288" y="46" width="164" height="32" rx="6"/>
+  <text x="362" y="67" class="mid on">Use this template</text>
+  <path class="window" d="M430 59 h10 l-5 6 z"/>
+  <rect class="press" x="284" y="42" width="172" height="40" rx="9"/>
+  <circle class="step" cx="268" cy="62" r="11"/>
+  <text x="268" y="67" class="mid on">1</text>
+  <rect class="window" x="254" y="90" width="198" height="78" rx="8"/>
+  <rect class="plain" x="260" y="96" width="186" height="32" rx="6"/>
+  <text x="272" y="117">Create a new repository</text>
+  <rect class="press" x="256" y="92" width="194" height="40" rx="9"/>
+  <circle class="step" cx="236" cy="112" r="11"/>
+  <text x="236" y="117" class="mid on">2</text>
+  <text x="272" y="154" class="soft">Open in a codespace</text>
+  <path class="arrow" d="M233 186 h14 l-7 8 z"/>
+
+  <!-- 새 저장소 만들기 화면 -->
+  <text x="14" y="216" class="bold small soft">새 저장소 만들기 화면</text>
+  <rect class="window" x="12" y="226" width="456" height="184" rx="8"/>
+  <text x="28" y="253" class="bold">Create a new repository</text>
+  <text x="28" y="284" class="bold small">Owner</text>
+  <rect class="field" x="28" y="292" width="124" height="32" rx="6"/>
+  <text x="40" y="313">내아이디</text>
+  <path class="arrow" d="M130 305 h10 l-5 6 z"/>
+  <text x="161" y="313" class="soft">/</text>
+  <circle class="step" cx="188" cy="279" r="10"/>
+  <text x="188" y="283.5" class="mid on small">3</text>
+  <text x="204" y="284" class="bold small">Repository name</text>
+  <rect class="field" x="178" y="292" width="274" height="32" rx="6"/>
+  <text x="190" y="313">paper-digest</text>
+  <circle class="step" cx="38" cy="347" r="10"/>
+  <text x="38" y="351.5" class="mid on small">4</text>
+  <text x="54" y="352" class="bold small">Choose visibility</text>
+  <rect class="field" x="28" y="360" width="124" height="32" rx="6"/>
+  <text x="40" y="381">Private</text>
+  <path class="arrow" d="M130 373 h10 l-5 6 z"/>
+  <text x="162" y="381" class="small soft">나만 볼 수 있음</text>
+  <rect class="go" x="292" y="360" width="160" height="32" rx="6"/>
+  <text x="372" y="381" class="mid on">Create repository</text>
+  <rect class="press" x="288" y="356" width="168" height="40" rx="9"/>
+  <circle class="step" cx="272" cy="376" r="11"/>
+  <text x="272" y="381" class="mid on">5</text>
+  <path class="arrow" d="M233 418 h14 l-7 8 z"/>
+
+  <!-- 다 된 모습: 내 저장소의 첫 화면 -->
+  <text x="14" y="448" class="bold small soft">다 된 모습: 내 저장소의 첫 화면</text>
+  <rect class="window" x="12" y="458" width="456" height="52" rx="8"/>
+  <text x="28" y="489"><tspan class="link">내아이디 / </tspan><tspan class="link bold">paper-digest</tspan></text>
+  <rect class="window" x="190" y="473" width="62" height="22" rx="11"/>
+  <text x="221" y="489" class="mid small soft">Private</text>
+  <text x="452" y="489" class="end small">여기서 3단계부터 이어서 합니다</text>
+</svg>
