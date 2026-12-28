@@ -1,4 +1,4 @@
-"""안내 문서: 링크가 가리키는 파일과 제목이 있는지, 눌러서 표시하는 체크리스트가 README.md 와 같은지.
+"""안내 문서: 링크가 가리키는 파일과 제목이 있는지, 그림이 있는지, 눌러서 표시하는 체크리스트가 README.md 와 같은지.
 
 README.md 의 3단계부터를 고쳤으면 체크리스트(.github/ISSUE_TEMPLATE/setup.md)를 다시 만든다:
 
@@ -9,6 +9,7 @@ import posixpath
 import re
 import sys
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,9 +36,11 @@ def read(name: str) -> str:
 
 
 def checklist() -> str:
-    """README.md 의 3단계부터를 이슈 양식으로. 이슈 화면(…/issues/1)에서도 링크가 내 저장소로 이어지게 고친다."""
+    """README.md 의 3단계부터를 이슈 양식으로. 이슈 화면(…/issues/1)에서도 링크가 내 저장소로 이어지게 고친다.
+    저장소 안의 그림이 이슈에서도 그대로 보인다는 보장이 없어, 그림은 여는 링크로 바꾼다."""
     text = read(GUIDE)
     steps = text[text.index("## 3단계."):text.index("## 이 저장소에 든 것")].replace("](../../", "](../")
+    steps = re.sub(r'<img src="([^"]+)"[^>]*>', r"[그림 열기](\1)", steps)
     steps = steps.replace("](#", f"]({GUIDE}#")
     return FRONT + re.sub(r"\]\((?!\.\./|https?:)", "](../blob/main/", steps)
 
@@ -97,6 +100,29 @@ class LinkTest(unittest.TestCase):
             for title in re.findall(r"사용법\.md 의 ['\"]([^'\"]+)['\"]", text):
                 with self.subTest(file=name, title=title):
                     self.assertRegex(manual, rf"(?m)^#+ {re.escape(title)}")
+
+
+class PictureTest(unittest.TestCase):
+    def test_pictures(self):
+        """안내에 넣은 그림이 있고, 그림을 못 보는 사람을 위한 글(alt)이 붙어 있는지. 안 쓰는 그림은 두지 않는다."""
+        used = set()
+        for name in (GUIDE, MANUAL):
+            for tag in re.findall(r"<img [^>]*>", read(name)):
+                with self.subTest(doc=name, tag=tag):
+                    self.assertRegex(tag, r' alt="[^"]+"')
+                    path = (ROOT / name).parent / re.search(r' src="([^"]+)"', tag).group(1)
+                    self.assertTrue(path.is_file())
+                    used.add(path.resolve())
+        drawn = {p.resolve() for p in (ROOT / "docs/그림").glob("*.svg")}
+        self.assertTrue(drawn)
+        self.assertEqual(drawn - used, set())
+        for path in drawn:
+            with self.subTest(picture=path.name):
+                self.assertTrue(ET.parse(path).getroot().tag.endswith("svg"))
+
+    def test_checklist_opens_pictures_by_link(self):
+        self.assertNotIn("<img", checklist())
+        self.assertIn("../blob/main/docs/그림/저장하기.svg", links(checklist()))
 
 
 class GuideTest(unittest.TestCase):
