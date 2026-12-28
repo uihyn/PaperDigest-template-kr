@@ -249,6 +249,23 @@ class RunTest(RunBase):
         ctx = self.run_at(at(15, 1, 50))           # 보내는 시각 7시간 전보다 이르면 아직 모으지 않음
         self.assertTrue(any("아직 이릅니다 (02:00부터)" in r for r in ctx.report))
 
+    def test_back_after_a_pause(self):
+        """자동 실행을 껐다 켜면 (안내의 '다시 시작하기') 쉬는 동안 나온 논문을 30일 것까지 다음 일일 메일 한 통에 담는다."""
+        def back(now, pmid):
+            self.finder.batches = [[paper_like(sample_records()[0], pmid, f"piRNA targeting {pmid}")]]
+            ctx = self.run_at(now)
+            self.assertEqual(ctx.errors, [])
+            self.assertIn(f"piRNA targeting {pmid}", self.sender.sent[-1].text)
+            return self.finder.calls[-1], self.subjects()[-1]
+
+        self.run_at(at(1, 6, 43))
+        self.assertEqual(len(self.sender.sent), 1)
+        self.assertEqual(back(at(16, 6, 43), "41500016"),
+                         ((dt.date(2026, 11, 30), dt.date(2026, 12, 15)), "일일 새 논문 1편 · 12월 16일"))
+        self.assertEqual(back(dt.datetime(2027, 3, 3, 6, 43, tzinfo=KST), "41500303"),          # 30일을 넘게 쉬었으면 지난 30일만
+                         ((dt.date(2027, 1, 31), dt.date(2027, 3, 2)), "일일 새 논문 1편 · 3월 3일"))
+        self.assertEqual(len(self.sender.sent), 3)
+
     def test_schedule_note(self):
         self.assertEqual(run.schedule_note("47 21 * * *", at(14, 6, 50)), "예약 실행: 06:47 예정")
         self.assertEqual(run.schedule_note("47 21 * * *", at(14, 10, 55)),

@@ -28,7 +28,7 @@ from paperdigest.store import DATA_BRANCH, REQUEST_FILE  # noqa: E402
 
 GUIDE, CHECKLIST, WORKFLOW = "README.md", ".github/ISSUE_TEMPLATE/setup.md", f".github/workflows/{config.WORKFLOW}"
 REPO = "/주인/저장소"            # GitHub 에서 문서를 연 주소는 <저장소>/blob/main/<문서>
-SCREENS = rf"(settings/secrets/actions(/new)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
+SCREENS = rf"(settings(/secrets/actions(/new)?)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
 OVERLAY = ROOT / "영어판"
 RECORD = OVERLAY / "맞춘-글.txt"
 
