@@ -24,7 +24,7 @@
   <!-- 관심사.md 고치기 화면 -->
   <text x="14" y="24" class="bold small soft">관심사.md 고치기 화면</text>
   <rect class="window" x="12" y="34" width="456" height="172" rx="8"/>
-  <text x="28" y="67"><tspan class="link">paper-digest / </tspan><tspan class="bold">관심사.md</tspan></text>
+  <text x="28" y="67"><tspan class="link">PaperDigest / </tspan><tspan class="bold">관심사.md</tspan></text>
   <rect class="go" x="306" y="46" width="146" height="32" rx="6"/>
   <text x="379" y="67" class="mid on">Commit changes...</text>
   <rect class="press" x="302" y="42" width="154" height="40" rx="9"/>

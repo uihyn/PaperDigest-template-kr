@@ -25,7 +25,7 @@
   <!-- 공유용 저장소의 첫 화면 -->
   <text x="14" y="24" class="bold small soft">공유용 저장소의 첫 화면</text>
   <rect class="window" x="12" y="34" width="456" height="144" rx="8"/>
-  <text x="28" y="67"><tspan class="link">uihyn / </tspan><tspan class="link bold">paper-digest-template</tspan></text>
+  <text x="28" y="67"><tspan class="link">uihyn / </tspan><tspan class="link bold">PaperDigest-template-kr</tspan></text>
   <rect class="blank" x="28" y="92" width="130" height="9" rx="4"/>
   <rect class="blank" x="28" y="112" width="170" height="9" rx="4"/>
   <rect class="blank" x="28" y="132" width="110" height="9" rx="4"/>
@@ -58,7 +58,7 @@
   <text x="188" y="283.5" class="mid on small">3</text>
   <text x="204" y="284" class="bold small">Repository name</text>
   <rect class="field" x="178" y="292" width="274" height="32" rx="6"/>
-  <text x="190" y="313">paper-digest</text>
+  <text x="190" y="313">PaperDigest</text>
   <circle class="step" cx="38" cy="347" r="10"/>
   <text x="38" y="351.5" class="mid on small">4</text>
   <text x="54" y="352" class="bold small">Choose visibility</text>
@@ -76,7 +76,7 @@
   <!-- 다 된 모습: 내 저장소의 첫 화면 -->
   <text x="14" y="448" class="bold small soft">다 된 모습: 내 저장소의 첫 화면</text>
   <rect class="window" x="12" y="458" width="456" height="52" rx="8"/>
-  <text x="28" y="489"><tspan class="link">내아이디 / </tspan><tspan class="link bold">paper-digest</tspan></text>
+  <text x="28" y="489"><tspan class="link">내아이디 / </tspan><tspan class="link bold">PaperDigest</tspan></text>
   <rect class="window" x="190" y="473" width="62" height="22" rx="11"/>
   <text x="221" y="489" class="mid small soft">Private</text>
   <text x="452" y="489" class="end small">여기서 3단계부터 이어서 합니다</text>
