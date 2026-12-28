@@ -1,11 +1,12 @@
 # 논문 메일 자동 실행.
 # 무엇을 할지는 프로그램이 config.toml 과 실행 기록(data 갈래)을 보고 정합니다. 같은 일을 두 번 하지 않습니다.
-#   06:47  새 논문을 모으고 07:00 에 매일 메일 (정기 메일 받는 날이면 정기 메일도)
+#   06:47  07:00 에 매일 메일 (정기 메일 받는 날이면 정기 메일도). 아직 못 모았으면 새 논문도 모음
+#   04:23  새 논문을 미리 모아 AI 가 아침 메일 전에 요약할 수 있게 함
 #   08:13 · 13:17  GitHub 예약 실행이 늦거나 빠진 날을 위해 한 번 더
-#   18:47  Claude 요약이 오지 않은 정기 메일을 요약 없이 보냄
+#   18:47  기다리던 AI 요약이 오지 않은 정기 메일을 요약 없이 보냄
 #   10:47 · 15:47 · 21:47  메일 창구(받은편지함의 '키워드: …', '찾기: …' 메일)에 답장
 #   (모든 실행에서 메일 창구를 먼저 확인합니다. 초인종(tools/gmail-doorbell.gs)을 달면 메일이 오자마자 실행됩니다)
-# Claude 예약 작업이 요약(review/*.json)을 claude/ 갈래에 올리면 곧바로 실행됩니다.
+# AI 의 요약(review/ 폴더의 파일)이 올라오면 곧바로 실행됩니다: 예약 작업이 작업 갈래에 올린 것도, 채팅 답을 main 에 붙여 넣은 것도.
 # 시각은 한국 시간이고, 아래 cron 은 세계 표준시(UTC = 한국 시간 - 9시간)로 적습니다.
 
 name: 논문 메일
@@ -13,6 +14,7 @@ name: 논문 메일
 on:
   schedule:
     - cron: "47 21 * * *"   # 06:47
+    - cron: "23 19 * * *"   # 04:23
     - cron: "13 23 * * *"   # 08:13
     - cron: "17 4 * * *"    # 13:17
     - cron: "47 9 * * *"    # 18:47
@@ -20,7 +22,7 @@ on:
     - cron: "47 6 * * *"    # 15:47
     - cron: "47 12 * * *"   # 21:47
   push:
-    branches: ["claude/**"]
+    branches: ["**"]        # 작업 갈래의 이름은 AI 마다 다릅니다 (claude/…, ai/… 등)
     paths: ["review/**"]
   workflow_dispatch:
     inputs:
@@ -31,7 +33,7 @@ on:
         options: ["점검", "시험 메일", "지금 보내기", "자동"]
 
 permissions:
-  contents: write   # 실행 기록(data 갈래)을 쓰고, 메일 창구로 고친 관심사.md 를 main 에 올리고, 다 쓴 claude/ 요약 갈래를 지움
+  contents: write   # 실행 기록(data 갈래)을 쓰고, 메일 창구로 고친 관심사.md 를 main 에 올리고, 다 옮긴 요약(갈래, main 의 파일)을 지움
 
 concurrency:
   group: paper-digest
@@ -40,11 +42,11 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60     # 보통 2~25분. 검색 서버가 느린 날 다시 묻고 기다리는 시간까지
+    timeout-minutes: 60     # 보통 1~35분 (보내는 시각을 기다릴 때). 검색 서버가 느린 날 다시 묻고 기다리는 시간까지
     steps:
       - uses: actions/checkout@v6
         with:
-          # 요약 push 는 claude/ 갈래에서 오지만, 프로그램과 관심사는 언제나 기본 갈래(main) 것을 씀
+          # 요약 push 는 작업 갈래에서 오지만, 프로그램과 관심사는 언제나 기본 갈래(main) 것을 씀
           ref: ${{ github.event_name == 'push' && github.event.repository.default_branch || '' }}
 
       - name: 실행
