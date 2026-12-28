@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .interests import Profile
+from .lang import say
 from .models import Author, Paper, ThemeMatch
 
 W_TITLE = 3.0
@@ -209,7 +210,8 @@ class Matcher:
                         for x in profile.exclude]
         self._marks = [[compile_term(t, ascii_tail=True) for t in k.terms] for k in profile.keywords]
         terms = " ".join(t for k in profile.keywords for t in k.terms)
-        self.profile_vec = _vector(tokens(profile.research_text() + "\n" + terms + "\n" + terms))
+        own = "\n".join([profile.summary, *profile.topics, *profile.claims])
+        self.profile_vec = _vector(tokens(own + "\n" + terms + "\n" + terms))
 
     def mentions(self, text: str) -> int:
         """글에 나오는 관심사 용어 수 (초록에서 주요 결과 문장을 고를 때 씀)."""
@@ -243,13 +245,13 @@ class Matcher:
             if ctx and not any(c.search(text) for c in ctx):
                 continue
             keyword_points += W_TITLE if in_title else W_ABSTRACT
-            labels.append(line.label + (" (제목)" if in_title else ""))
+            labels.append(line.label + (say(" (제목)", " (title)") if in_title else ""))
             if line.named:
                 groups.append(line.label)
 
         for line, pattern, ctx in self.authors:
             if any(pattern.matches(a) for a in paper.authors) and (not ctx or any(c.search(text) for c in ctx)):
-                labels.append(f"주목 저자 {line.name}")
+                labels.append(say(f"주목 저자 {line.name}", f"Author {line.name}"))
                 noted.append(line.name)
 
         if not labels:

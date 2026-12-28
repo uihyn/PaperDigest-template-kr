@@ -11,7 +11,8 @@ import re
 from dataclasses import dataclass, field
 
 from .interests import _BLANK_ITEM, _ITEM, _NAMED, _THEME, _cond, _norm, _section_of, split_list
-from .mailcmd import LIST_SECTIONS, SECTION_KO
+from .lang import say
+from .mailcmd import LIST_SECTIONS, section_name
 from .match import AuthorPattern
 
 COMMON_WORDS = ("공통", "전체", "모두", "common", "all")
@@ -127,17 +128,23 @@ class InterestsDoc:
         names = [r[0] for r in regions[1:]]
         if not names:
             if theme and _norm(theme) not in COMMON_WORDS:
-                raise EditError(f"관심사를 테마로 나누지 않았는데 '테마: {theme}' 를 적었습니다. '테마:' 줄을 빼고 다시 보내 주세요.")
+                raise EditError(say(f"관심사를 테마로 나누지 않았는데 '테마: {theme}' 를 적었습니다. '테마:' 줄을 빼고 다시 보내 주세요.",
+                                    f"Your interests are not divided into themes, but the mail says 'theme: {theme}'. Remove "
+                                    "the 'theme:' line and send it again."))
             return regions[0]
         if not theme:
-            raise EditError("관심사가 테마로 나뉘어 있어 어느 테마에 더할지 정해야 합니다. "
-                            f"'테마: 이름' 줄을 함께 보내 주세요 (테마: {', '.join(names)} / 모든 테마에 넣으려면 '테마: 공통').")
+            raise EditError(say("관심사가 테마로 나뉘어 있어 어느 테마에 더할지 정해야 합니다. "
+                                f"'테마: 이름' 줄을 함께 보내 주세요 (테마: {', '.join(names)} / 모든 테마에 넣으려면 '테마: 공통').",
+                                "Your interests are divided into themes, so please say which one this is for. "
+                                f"Add a line 'theme: name' (themes: {', '.join(names)} / 'theme: all' puts it in every "
+                                "theme)."))
         if _norm(theme) in COMMON_WORDS:
             return regions[0]
         for r in regions[1:]:
             if _norm(r[0]) == _norm(theme):
                 return r
-        raise EditError(f"'{theme}' 테마가 없습니다 (있는 테마: {', '.join(names)}).")
+        raise EditError(say(f"'{theme}' 테마가 없습니다 (있는 테마: {', '.join(names)}).",
+                            f"There is no theme '{theme}' (your themes: {', '.join(names)})."))
 
     def sections(self, start: int, end: int) -> list[_Section]:
         skip = self._comment_lines()
@@ -192,7 +199,7 @@ class InterestsDoc:
         edit = edit or Edit()
         target = "keywords" if section == "groups" else section
         if target not in LIST_SECTIONS:
-            raise EditError(f"알 수 없는 칸: {section}")
+            raise EditError(say(f"알 수 없는 칸: {section}", f"Unknown section: {section}"))
         name, start, end = self.region(theme)
         secs = [s for s in self.sections(start, end) if s.key == target]
         existing = [it for s in secs for _, it in self.items(s)]
@@ -222,7 +229,7 @@ class InterestsDoc:
             at = end
             while at > start and not self.lines[at - 1].strip():
                 at -= 1
-            block = ["", f"## {SECTION_KO[target]}"] + bullets
+            block = ["", f"## {section_name(target)}"] + bullets
             if at < len(self.lines):
                 block = block + [""]
         self.lines[at:at] = block

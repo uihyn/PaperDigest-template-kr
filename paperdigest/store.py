@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Iterable
 
+from .lang import say
 from .models import Paper, normalize_title  # noqa: F401  (run 이 여기서 가져다 씀)
 
 log = logging.getLogger(__name__)
@@ -34,12 +35,12 @@ REQUEST_FILE = "ai/request.md"
 STATE_VERSION = 1
 KEEP_DAYS = 400
 KEEP_TAKEN_DAYS = 60                  # 이미 옮긴 요약 파일의 해시를 이만큼 간직한다 (같은 파일을 두 번 옮기지 않게)
-BOT_NAME = "paper-digest"
+BOT_NAME = "PaperDigest"
 BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
-DATA_README = """# 실행 기록 (data 갈래)
+DATA_README = ("""# 실행 기록 (data 갈래)
 
-이 갈래(branch)는 paper-digest 프로그램이 스스로 쓰는 기록입니다. 고치지 마세요.
+이 갈래(branch)는 PaperDigest 프로그램이 스스로 쓰는 기록입니다. 고치지 마세요.
 프로그램과 `관심사.md` 는 main 갈래에 있습니다.
 
 - `state.json`: 언제 논문을 모았고 어떤 메일을 보냈는지
@@ -48,7 +49,18 @@ DATA_README = """# 실행 기록 (data 갈래)
 - `fulltext/`: 꼭 볼 논문 후보의 전문 (AI 가 요약할 때 읽음)
 - `reviews/`: AI 가 쓴 평가·요약
 - `ai/request.md`: 평가·요약을 기다리는 논문과 답하는 법 (ChatGPT 예약 작업 등이 읽음)
-"""
+""", """# Records (the data branch)
+
+The PaperDigest program writes this branch by itself. Please do not edit it.
+The program and `interests.md` are on the main branch.
+
+- `state.json`: when papers were collected and which mails were sent
+- `papers/`: collected papers (one file per month)
+- `journals.json`: estimated journal IFs (OpenAlex)
+- `fulltext/`: full text of the papers most likely to be must-reads (read by the AI that writes summaries)
+- `reviews/`: scores and summaries written by the AI
+- `ai/request.md`: papers waiting for scores and summaries, and how to answer (read by ChatGPT scheduled tasks and the like)
+""")
 
 
 class StoreError(RuntimeError):
@@ -59,7 +71,7 @@ def git(*args: str, cwd: Path, check: bool = True, quiet: bool = False) -> subpr
     proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=cwd, text=True, capture_output=True)
     if check and proc.returncode != 0:
         msg = (proc.stderr or proc.stdout).strip()
-        raise StoreError(f"git {' '.join(args[:3])} 실패: {msg}")
+        raise StoreError(say(f"git {' '.join(args[:3])} 실패: {msg}", f"git {' '.join(args[:3])} failed: {msg}"))
     if proc.returncode != 0 and not quiet:
         log.debug("git %s: %s", " ".join(args), proc.stderr.strip())
     return proc
@@ -71,7 +83,8 @@ def git_bytes(repo: Path, *args: str, data: bytes | None = None, env: dict | Non
     proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, input=data, capture_output=True,
                           env={**os.environ, **(env or {})})
     if check and proc.returncode != 0:
-        raise StoreError(f"git {' '.join(args[:2])} 실패: {proc.stderr.decode('utf-8', 'replace').strip()}")
+        raise StoreError(say(f"git {' '.join(args[:2])} 실패: {proc.stderr.decode('utf-8', 'replace').strip()}",
+                             f"git {' '.join(args[:2])} failed: {proc.stderr.decode('utf-8', 'replace').strip()}"))
     return proc
 
 
@@ -101,7 +114,8 @@ def repo_url() -> str:
 def remote_branch_exists(repo: Path, branch: str = DATA_BRANCH) -> bool:
     proc = git("ls-remote", "--heads", "origin", branch, cwd=repo, check=False)
     if proc.returncode != 0:
-        raise StoreError(f"원격 저장소에 연결하지 못했습니다: {proc.stderr.strip()}")
+        raise StoreError(say(f"원격 저장소에 연결하지 못했습니다: {proc.stderr.strip()}",
+                             f"Could not reach the remote repository: {proc.stderr.strip()}"))
     return bool(proc.stdout.strip())
 
 
@@ -119,12 +133,13 @@ def open_data(repo: Path, create: bool = False, refresh: bool = True) -> Path:
         git("worktree", "add", "-q", "--force", "--detach", str(path), f"origin/{DATA_BRANCH}", cwd=repo)
         return path
     if not create:
-        raise StoreError("아직 실행 기록(data 갈래)이 없습니다. 첫 자동 실행이 끝나면 생깁니다.")
+        raise StoreError(say("아직 실행 기록(data 갈래)이 없습니다. 첫 자동 실행이 끝나면 생깁니다.",
+                             "There are no records yet (the data branch). They appear after the first automatic run."))
     git("worktree", "add", "-q", "--force", "--detach", str(path), "HEAD", cwd=repo)
-    git("checkout", "-q", "--orphan", f"paper-digest-data-{int(time.time())}", cwd=path)
+    git("checkout", "-q", "--orphan", f"PaperDigest-data-{int(time.time())}", cwd=path)
     git("rm", "-rfq", "--ignore-unmatch", ".", cwd=path)
     git("clean", "-fdxq", cwd=path)
-    (path / "README.md").write_text(DATA_README, encoding="utf-8")
+    (path / "README.md").write_text(say(*DATA_README), encoding="utf-8")
     return path
 
 
@@ -150,7 +165,7 @@ class Store:
             try:
                 st = json.loads(path.read_text(encoding="utf-8"))
             except json.JSONDecodeError as e:
-                raise StoreError(f"state.json 을 읽지 못했습니다: {e}") from None
+                raise StoreError(say(f"state.json 을 읽지 못했습니다: {e}", f"Could not read state.json: {e}")) from None
         else:
             st = {}
         st.setdefault("version", STATE_VERSION)
@@ -311,4 +326,4 @@ class Store:
                 return True
             last = proc.stderr.strip()
             time.sleep(5 * attempt)
-        raise StoreError(f"기록을 올리지 못했습니다: {last}")
+        raise StoreError(say(f"기록을 올리지 못했습니다: {last}", f"Could not upload the records: {last}"))

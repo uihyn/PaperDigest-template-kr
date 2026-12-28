@@ -18,18 +18,22 @@ from typing import Callable, Iterable
 
 from . import europepmc
 from .europepmc import SourceError
+from .lang import say
 from .models import Impact, Paper
 
 log = logging.getLogger(__name__)
 
-TABLE_FILE = "학술지-IF.md"
 OPENALEX_API = "https://api.openalex.org/sources"
 KEEP_DAYS = 90          # 적어 둔 추정치를 이만큼 쓰고 다시 묻는다
 RETRY_DAYS = 30         # OpenAlex 에 없던 학술지는 이만큼 지나 다시 묻는다
 WIDER = 1.3             # OpenAlex 는 공식 IF 의 바탕인 Web of Science 보다 인용을 넓게 세어 이만큼 높게 나온다
 USUAL = 1.15            # 보통 학술지에서 OpenAlex 의 글 수 ÷ PubMed 의 논문·리뷰 수
 PARTIAL = 8             # 그 비가 이보다 크면 PubMed 에 일부만 실리는 학술지로 보고 USUAL 로 친다
-_ROW = re.compile(r"[-*]\s+(.+?)\s*[:：]\s*(\d+(?:\.\d+)?|없음)")
+_ROW = re.compile(r"[-*]\s+(.+?)\s*[:：]\s*(\d+(?:\.\d+)?|없음|none)", re.IGNORECASE)
+
+
+def table_file() -> str:
+    return say("학술지-IF.md", "journal-IF.md")
 
 
 def journal_key(name: str) -> str:
@@ -51,8 +55,12 @@ def read_table(text: str) -> dict[str, Impact]:
 
 
 def outdated(year: int, today: dt.date) -> bool:
-    """작년 IF 가 이미 나왔는데(해마다 6월) 쓰는 값은 그 전 해(year)의 것인지."""
-    return bool(year) and today.month >= 7 and year < today.year - 1
+    """새 IF 가 나왔는데 쓰는 값은 아직 그 전 해(year)의 것인지 (메일과 점검에서 알린다).
+
+    새 값은 해마다 6월에 나오고 7월 1일에 AI 예약 작업이 표를 고치므로, 보름 기다려 7월 15일부터 본다:
+    2027년 7월 15일부터는 2026년 값이 있어야 한다."""
+    newest = today.year - (1 if (today.month, today.day) >= (7, 15) else 2)
+    return 0 < year < newest
 
 
 def _openalex(issn: list[str]) -> dict | None:
@@ -65,7 +73,7 @@ def _openalex(issn: list[str]) -> dict | None:
             if e.status != 404:
                 raise
         except ValueError:
-            raise SourceError("OpenAlex 응답을 읽지 못했습니다", transient=True) from None
+            raise SourceError(say("OpenAlex 응답을 읽지 못했습니다", "Could not read the OpenAlex reply"), transient=True) from None
     return None
 
 
@@ -83,7 +91,7 @@ def approximate(issn: list[str]) -> float | None:
         mean = float(source["summary_stats"]["2yr_mean_citedness"] or 0)
         works = sum(y["works_count"] for y in source["counts_by_year"] if last - 1 <= y["year"] <= last)
     except (KeyError, TypeError, ValueError):
-        raise SourceError("OpenAlex 응답을 읽지 못했습니다", transient=True) from None
+        raise SourceError(say("OpenAlex 응답을 읽지 못했습니다", "Could not read the OpenAlex reply"), transient=True) from None
     if not mean:
         return None
     journal = " OR ".join(f'ISSN:"{number}"' for number in dict.fromkeys(issn))
@@ -97,7 +105,7 @@ class Journals:
     """학술지 이름 → IF. 공식 표를 먼저 보고, 없으면 적어 둔 추정치."""
 
     def __init__(self, repo: Path, estimates: dict[str, dict], today: dt.date):
-        path = repo / TABLE_FILE
+        path = repo / table_file()
         self.official = read_table(path.read_text(encoding="utf-8")) if path.exists() else {}
         self.estimates = estimates      # {'Genes Dev': {"if": 6.2, "at": "2026-12-26"}}. 못 찾은 학술지는 "if" 없이
         self.today = today
@@ -138,7 +146,7 @@ class Journals:
             try:
                 value = ask(p.issn)
             except SourceError as e:
-                log.info("  학술지 IF 추정: %s", e)
+                log.info(say("  학술지 IF 추정: %s", "  Journal IF estimate: %s"), e)
                 break
             self.estimates[p.journal] = {"at": self.today.isoformat()} | ({"if": value} if value else {})
             new += bool(value)

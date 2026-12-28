@@ -20,6 +20,7 @@ from typing import Callable
 
 from . import europepmc
 from .interests import Profile, TermLine
+from .lang import say
 from .mailcmd import SENTENCE_WORDS, is_query
 from .match import SIMILARITY_FULL, W_SIMILARITY, Matcher, tokens
 from .models import Paper, ThemeMatch
@@ -100,7 +101,7 @@ def find(terms: list[str], days: int, profile: Profile, today: dt.date, preprint
     try:
         records, found.total = searcher(found.query, limit=LIMIT)
     except europepmc.SourceError as e:
-        found.problem = f"Europe PMC 검색 실패: {e}"
+        found.problem = say(f"Europe PMC 검색 실패: {e}", f"The Europe PMC search failed: {e}")
         return found
     papers = europepmc.unique_by_title([p for p in (europepmc.parse_record(r) for r in records) if p])
     m = Matcher(found.scoring)

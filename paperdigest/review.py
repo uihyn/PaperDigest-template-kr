@@ -31,9 +31,10 @@ from pathlib import Path
 from . import answer, periods
 from .config import Config, PeriodConfig
 from .interests import Interests, Profile
+from .lang import many, say
 from .match import score_text
 from .models import Paper
-from .periods import Period, korean_date
+from .periods import Period, show_date
 from .store import DATA_BRANCH, MAIN_BRANCH, Store, commit_onto, git, git_bytes
 
 log = logging.getLogger(__name__)
@@ -44,7 +45,6 @@ BASES = ("full_text", "abstract")
 SUMMARY_KEYS = ("basis", "conclusions", "results", "relevance")
 AI_NAMES = {"Claude": ("claude", "anthropic"), "ChatGPT": ("gpt", "codex", "openai"),
             "Gemini": ("gemini", "antigravity", "google")}
-TRY_AGAIN = "AI 에게 '메일용으로 다시 줘' 라고 해서 나온 상자를 통째로 다시 붙여 넣어 주세요"
 HELPER_DAYS = 35        # 이 안에 제시간에 온 요약이 있으면 그 AI 를 '요즘 쓰는 AI' 로 본다 (월간 메일만 켠 사람도 이어지게)
 
 
@@ -56,6 +56,12 @@ def ai_name(*hints: object) -> str:
             if any(w in text for w in words):
                 return name
     return "AI"
+
+
+def try_again() -> str:
+    """읽지 못한 답을 어떻게 다시 받는지."""
+    return say("AI 에게 '메일용으로 다시 줘' 라고 해서 나온 상자를 통째로 다시 붙여 넣어 주세요",
+               "Say 'Give it to me for the mail again' to the AI and paste the whole box it returns")
 
 
 def written_by(data: dict | None, theme: str) -> str:
@@ -202,13 +208,17 @@ def scores_of(sec_data: dict) -> dict[str, int]:
 
 def _strings(value, lo: int, hi: int, name: str, key: str, problems: list[str], max_len: int = 400) -> None:
     if not isinstance(value, list) or not all(isinstance(x, str) and x.strip() for x in value):
-        problems.append(f"{key}: {name} 은(는) 비어 있지 않은 문장들의 목록이어야 합니다.")
+        problems.append(say(f"{key}: {name} 은(는) 비어 있지 않은 문장들의 목록이어야 합니다.",
+                            f"{key}: {name} must be a list of non-empty sentences."))
         return
     if not lo <= len(value) <= hi:
-        problems.append(f"{key}: {name} 은(는) {lo}~{hi}개여야 합니다 (지금 {len(value)}개).")
+        problems.append(say(f"{key}: {name} 은(는) {lo}~{hi}개여야 합니다 (지금 {len(value)}개).",
+                            f"{key}: {name} needs {lo}–{hi} entries (now {len(value)})."))
     for x in value:
         if len(x) > max_len:
-            problems.append(f"{key}: {name} 의 문장이 너무 깁니다 ({len(x)}자, {max_len}자 이하로).")
+            problems.append(say(f"{key}: {name} 의 문장이 너무 깁니다 ({len(x)}자, {max_len}자 이하로).",
+                                f"{key}: a sentence in {name} is too long ({len(x)} characters; keep it to {max_len} or "
+                                "fewer)."))
 
 
 def _carried(earlier: dict) -> dict:
@@ -221,15 +231,19 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
     problems: list[str] = []
     notes: list[str] = []
     if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
-        return ["파일 맨 위에 \"sections\": [...] 가 있어야 합니다. review start 로 틀을 다시 만드세요."], notes
+        return [say("파일 맨 위에 \"sections\": [...] 가 있어야 합니다. review start 로 틀을 다시 만드세요.",
+                    "The top of the file needs \"sections\": [...]. Make a fresh template with review start.")], notes
     if fill and not str(data.get("by") or "").strip():
-        problems.append("by 에 이 요약을 쓰는 AI 이름을 적으세요 (Claude, ChatGPT, Gemini). 메일의 점수 앞에 보입니다.")
+        problems.append(say("by 에 이 요약을 쓰는 AI 이름을 적으세요 (Claude, ChatGPT, Gemini). 메일의 점수 앞에 보입니다.",
+                            "Put the name of the AI writing this summary in by (Claude, ChatGPT, Gemini). It appears in "
+                            "front of the scores in the mail."))
     by_theme = {s.get("theme", ""): s for s in data["sections"] if isinstance(s, dict)}
     for sec in sections:
-        name = f"[테마 {sec.theme}] " if sec.theme else ""
+        name = say(f"[테마 {sec.theme}] ", f"[Theme {sec.theme}] ") if sec.theme else ""
         sd = by_theme.get(sec.theme)
         if sd is None:
-            problems.append(f"{name}이 테마의 섹션이 없습니다. review start 로 틀을 다시 만드세요.")
+            problems.append(say(f"{name}이 테마의 섹션이 없습니다. review start 로 틀을 다시 만드세요.",
+                                f"{name}The section for this theme is missing. Make a fresh template with review start."))
             continue
         daily = sec.period.kind == "daily"
         papers = {p.key: p for p in sec.candidates}
@@ -237,18 +251,20 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
         # 요약을 쓴 뒤에 후보가 된 논문은 (받는 쪽에서 볼 때) 틀에 없다: 그 논문만 '평가 전'으로 두고 나머지는 살린다
         absent = set() if fill or not any(k in raw_scores for k in papers) else {k for k in papers if k not in raw_scores}
         for key in sorted(absent):
-            notes.append(f"{name}{key}: 평가한 뒤에 들어온 후보라 점수 없이 둡니다.")
+            notes.append(say(f"{name}{key}: 평가한 뒤에 들어온 후보라 점수 없이 둡니다.",
+                             f"{name}{key}: became a candidate after the rating, so it stays without a score."))
         cand_keys = [k for k in papers if k not in absent]
         for key in cand_keys:
             v = raw_scores.get(key)
             if not isinstance(v, dict) or not isinstance(v.get("score"), int) or isinstance(v.get("score"), bool) \
                     or not 0 <= v["score"] <= 10:
-                problems.append(f"{name}{key}: score 에 0~10 정수를 넣으세요.")
+                problems.append(say(f"{name}{key}: score 에 0~10 정수를 넣으세요.",
+                                    f"{name}{key}: put a whole number from 0 to 10 in score."))
             elif not str(v.get("reason", "")).strip():
-                problems.append(f"{name}{key}: reason 에 한 줄 이유를 넣으세요.")
+                problems.append(say(f"{name}{key}: reason 에 한 줄 이유를 넣으세요.", f"{name}{key}: put a one-line reason in reason."))
         for key in raw_scores:
             if key not in cand_keys:
-                notes.append(f"{name}{key}: 후보가 아니라 무시합니다.")
+                notes.append(say(f"{name}{key}: 후보가 아니라 무시합니다.", f"{name}{key}: not a candidate, so it is ignored."))
         scores = scores_of(sd)
         if any(k not in scores for k in cand_keys):
             continue   # 점수를 다 채운 뒤에 요약할 논문을 정한다
@@ -264,37 +280,53 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
                     summaries[key] = (_carried(earlier) if earlier else
                                       {"basis": "", "conclusions": [], "results": [], "relevance": []})
                     if earlier:
-                        notes.append(f"{name}{key}: {earlier.get('from')} 의 요약을 옮겨 두었습니다 (고쳐도 됩니다).")
-                what = "꼭 볼 논문" if must else "관련 논문" if scores[key] >= related_floor(cfg) else "주목 저자의 논문"
-                problems.append(f"{name}{key}: {what}입니다. summaries 에 요약을 채우세요 (주요 결과 {want}개).")
+                        notes.append(say(f"{name}{key}: {earlier.get('from')} 의 요약을 옮겨 두었습니다 (고쳐도 됩니다).",
+                                         f"{name}{key}: copied in the summary from {earlier.get('from')} (you may edit it)."))
+                what = (say("꼭 볼 논문", "a must-read paper") if must
+                        else say("관련 논문", "a related paper") if scores[key] >= related_floor(cfg)
+                        else say("주목 저자의 논문", "a paper by an author you follow"))
+                problems.append(say(f"{name}{key}: {what}입니다. summaries 에 요약을 채우세요 (주요 결과 {want}개).",
+                                    f"{name}{key}: this is {what}. Fill in its summary in summaries ({want} main results)."))
                 continue
             if s.get("basis") not in BASES:
-                problems.append(f"{name}{key}: basis 는 \"full_text\"(전문을 읽음) 또는 \"abstract\"(초록만) 입니다.")
+                problems.append(say(f"{name}{key}: basis 는 \"full_text\"(전문을 읽음) 또는 \"abstract\"(초록만) 입니다.",
+                                    f"{name}{key}: basis is either \"full_text\" (you read the full text) or \"abstract\" "
+                                    "(abstract only)."))
             # 초록도 전문도 없는 논문: 지어내지 않도록 결론·결과를 비워 두어도 된다
             blind = not papers[key].abstract and s.get("basis") != "full_text"
-            _strings(s.get("conclusions"), 0 if blind else 1, 3, "conclusions(핵심 결론)", f"{name}{key}", problems)
-            _strings(s.get("results"), 0 if blind else 3, 5, "results(주요 결과)", f"{name}{key}", problems)
-            _strings(s.get("relevance"), 1, 2, "relevance(내 연구와의 관련성)", f"{name}{key}", problems)
+            for field_name, lo, hi, what in (
+                    ("conclusions", 0 if blind else 1, 3, say("conclusions(핵심 결론)", "conclusions (key conclusions)")),
+                    ("results", 0 if blind else 3, 5, say("results(주요 결과)", "results (main results)")),
+                    ("relevance", 1, 2, say("relevance(내 연구와의 관련성)", "relevance (how it relates to my research)"))):
+                _strings(s.get(field_name), lo, hi, what, f"{name}{key}", problems)
             if isinstance(s.get("results"), list) and 3 <= len(s["results"]) < want:
-                notes.append(f"{name}{key}: 주요 결과는 {want}개를 권합니다 (지금 {len(s['results'])}개).")
+                notes.append(say(f"{name}{key}: 주요 결과는 {want}개를 권합니다 (지금 {len(s['results'])}개).",
+                                 f"{name}{key}: {want} main results are recommended (now {len(s['results'])})."))
             if s.get("basis") == "abstract" and key in sec.full_text:
-                notes.append(f"{name}{key}: 전문을 받아 두었습니다. 읽고 요약을 고친 뒤 basis 를 \"full_text\" 로 바꾸기를 권합니다.")
+                notes.append(say(f"{name}{key}: 전문을 받아 두었습니다. 읽고 요약을 고친 뒤 basis 를 \"full_text\" 로 바꾸기를 권합니다.",
+                                 f"{name}{key}: the full text is saved. Please read it, revise the summary and change basis "
+                                 "to \"full_text\"."))
         for key in summaries:
             if key not in picks:
-                notes.append(f"{name}{key}: 요약할 논문으로 뽑히지 않아 이 요약은 메일에 나오지 않습니다.")
+                notes.append(say(f"{name}{key}: 요약할 논문으로 뽑히지 않아 이 요약은 메일에 나오지 않습니다.",
+                                 f"{name}{key}: not picked for a summary, so this summary will not appear in the mail."))
         topics = sd.get("topics")
         if len(cand_keys) >= 2 and not daily:     # 일일 메일에는 핵심 주제가 없다
             if not isinstance(topics, list) or not 1 <= len(topics) <= 5:
-                problems.append(f"{name}topics(핵심 주제)를 2~4개 쓰세요 (최대 5개).")
+                problems.append(say(f"{name}topics(핵심 주제)를 2~4개 쓰세요 (최대 5개).",
+                                    f"{name}Write 2–4 topics (key topics), 5 at most."))
             else:
                 for i, t in enumerate(topics, 1):
                     if not isinstance(t, dict) or not str(t.get("name", "")).strip() or \
                             not str(t.get("summary", "")).strip():
-                        problems.append(f"{name}topics {i}번째: name(이름)과 summary(한두 문장)를 채우세요.")
+                        problems.append(say(f"{name}topics {i}번째: name(이름)과 summary(한두 문장)를 채우세요.",
+                                            f"{name}topics, no. {i}: fill in name and summary (one or two sentences)."))
                         continue
                     refs = t.get("papers") or []
                     if not isinstance(refs, list) or not refs or any(r not in cand_keys for r in refs):
-                        problems.append(f"{name}topics {i}번째: papers 에 이 주제에 속한 후보 id 를 적으세요.")
+                        problems.append(say(f"{name}topics {i}번째: papers 에 이 주제에 속한 후보 id 를 적으세요.",
+                                            f"{name}topics, no. {i}: list the ids of the candidates that belong to this "
+                                            "topic in papers."))
         if fill:
             sd["picks"] = picks
     return problems, notes
@@ -305,7 +337,9 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
 
 def skeleton(period: Period, sections: list[Section], existing: dict | None = None) -> dict:
     old = {s.get("theme", ""): s for s in (existing or {}).get("sections", []) if isinstance(s, dict)}
-    by = (existing or {}).get("by") or ("Claude 예약 작업" if os.environ.get("CLAUDECODE") else "")   # Claude Code 안이면 묻지 않고 채운다
+    by = (existing or {}).get("by") or ""
+    if not by and os.environ.get("CLAUDECODE"):       # Claude Code 안이면 묻지 않고 채운다
+        by = say("Claude 예약 작업", "Claude scheduled task")
     out = {"period": period.id, "kind": period.kind,
            "range": f"{period.start.isoformat()} ~ {period.end.isoformat()}", "by": by, "sections": []}
     for sec in sections:
@@ -375,8 +409,10 @@ def last_label(store: Store, today: dt.date) -> str:
     if not got:
         return ""
     day, pid, data = max(got, key=lambda x: x[:2])
-    return (f"{ai_name(data.get('by'))} · 마지막 {periods.parse_id(pid).name} 요약 {korean_date(min(dt.date.fromisoformat(day), today))}"
-            + (" (메일이 나간 뒤에 옴)" if store.state["reviews"].get(pid, {}).get("late") else ""))
+    by, name, when = ai_name(data.get("by")), periods.parse_id(pid).name, show_date(min(dt.date.fromisoformat(day), today))
+    late = store.state["reviews"].get(pid, {}).get("late")
+    return (say(f"{by} · 마지막 {name} 요약 {when}", f"{by} · last: {name} summaries, {when}")
+            + (say(" (메일이 나간 뒤에 옴)", " (arrived after the mail had gone out)") if late else ""))
 
 
 # --------------------------------------------------------------------------- 채팅 답
@@ -536,10 +572,14 @@ def _take(store: Store, cfg: Config, interests: Interests, now: dt.datetime, bra
             return True
         problems, _ = validate(data, build_sections(store, cfg, interests, period, data), cfg)
     except Exception as e:
-        problems = [f"읽지 못했습니다: {e}"]
+        problems = [say(f"읽지 못했습니다: {e}", f"Could not read it: {e}")]
     if problems:
-        log.warning("%s 의 %s 요약에 고칠 점이 있어 옮기지 않았습니다:\n  %s", branch, name, "\n  ".join(problems[:10]))
-        got.flawed.append(f"{branch} 갈래의 {name} 요약에 고칠 점이 {len(problems)}개 있어 메일에 싣지 못했습니다 (예: {problems[0]})")
+        log.warning(say("%s 의 %s 요약에 고칠 점이 있어 옮기지 않았습니다:\n  %s",
+                        "On branch %s, the summary %s has problems, so it was not taken in:\n  %s"),
+                    branch, name, "\n  ".join(problems[:10]))
+        got.flawed.append(say(f"{branch} 갈래의 {name} 요약에 고칠 점이 {len(problems)}개 있어 메일에 싣지 못했습니다 (예: {problems[0]})",
+                              f"The summary {name} on the branch {branch} has {many(len(problems), 'problem')}, so it could "
+                              f"not go into the mail (for example: {problems[0]})"))
         return False
     data["by"] = str(data.get("by") or ai_name(branch))
     _save(store, now, period, data, [s.get("theme", "") for s in data["sections"]], got)
@@ -551,14 +591,16 @@ def _take_answers(store: Store, cfg: Config, interests: Interests, now: dt.datet
     try:
         answers = answer.parse(text, name)
     except answer.AnswerError as e:
-        got.broken.append(f"{REVIEW_DIR}/{name}.json 의 답을 메일로 옮기지 못했습니다: {e}. {TRY_AGAIN}")
+        got.broken.append(say(f"{REVIEW_DIR}/{name}.json 의 답을 메일로 옮기지 못했습니다: {e}. {try_again()}",
+                              f"Could not turn the answer in {REVIEW_DIR}/{name}.json into a mail: {e}. {try_again()}"))
         return
     for ans in sorted(answers, key=lambda a: _breadth(a.period)):       # 일일부터: 주간은 방금 받은 일일의 점수와 요약을 이어 쓴다
         try:
             _take_answer(store, cfg, interests, now, ans, got)
         except Exception as e:
-            log.info("%s 의 답을 옮기지 못했습니다", name, exc_info=True)
-            got.broken.append(f"{ans.period or name} 의 답을 메일로 옮기지 못했습니다: {e}. {TRY_AGAIN}")
+            log.info(say("%s 의 답을 옮기지 못했습니다", "Could not take in the answer in %s"), name, exc_info=True)
+            got.broken.append(say(f"{ans.period or name} 의 답을 메일로 옮기지 못했습니다: {e}. {try_again()}",
+                                  f"Could not turn the answer for {ans.period or name} into a mail: {e}. {try_again()}"))
 
 
 def _take_answer(store: Store, cfg: Config, interests: Interests, now: dt.datetime, ans: answer.Answer, got: Arrivals) -> None:
@@ -568,7 +610,7 @@ def _take_answer(store: Store, cfg: Config, interests: Interests, now: dt.dateti
     if data is None and not (ans.papers or ans.topics):      # 평가할 논문이 없다는 답
         return
     if data is None:
-        raise answer.AnswerError("이 메일의 후보 논문에 매긴 점수가 없습니다")
+        raise answer.AnswerError(say("이 메일의 후보 논문에 매긴 점수가 없습니다", "there are no scores for the candidate papers of this mail"))
     themes = [s["theme"] for s in data["sections"] if s != section_data(before, s["theme"])]
     if not themes:          # 이미 받은 답과 같다
         return
@@ -586,7 +628,7 @@ def _save(store: Store, now: dt.datetime, period: Period, data: dict, themes: li
     store.save_review(period.id, data)
     store.state["reviews"][period.id] = {"at": now.isoformat(timespec="minutes"), **({"late": True} if late else {})}
     got.taken[period.id] = ai_name(data.get("by"))
-    log.info("%s 요약을 옮겼습니다: %s", got.taken[period.id], period.id)
+    log.info(say("%s 요약을 옮겼습니다: %s", "Took in the %s summary: %s"), got.taken[period.id], period.id)
 
 
 def clean_up(repo: Path, got: Arrivals) -> None:
@@ -594,23 +636,28 @@ def clean_up(repo: Path, got: Arrivals) -> None:
     for name, seen in got.branches.items():
         if git("push", "-q", f"--force-with-lease=refs/heads/{name}:{seen}", "origin", f":refs/heads/{name}",
                cwd=repo, check=False).returncode == 0:
-            log.info("요약만 담긴 갈래를 지웠습니다: %s", name)
+            log.info(say("요약만 담긴 갈래를 지웠습니다: %s", "Deleted a branch that held only summaries: %s"), name)
     for attempt in range(1, 4):
         if not got.files:
             return
         if attempt > 1:
             time.sleep(3 * attempt)       # 그 사이 누가 main 을 고쳤으면 다시 받아서 지운다
-            git("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{MAIN_BRANCH}:refs/remotes/origin/{MAIN_BRANCH}", cwd=repo, check=False)
+            git("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{MAIN_BRANCH}:refs/remotes/origin/{MAIN_BRANCH}",
+                cwd=repo, check=False)
         there = _files(repo, MAIN_BRANCH)
         gone = {path: None for path, blob in got.files.items() if there.get(path) == blob}
         if not gone:
             return
         base = git("rev-parse", f"refs/remotes/origin/{MAIN_BRANCH}", cwd=repo).stdout.strip()
-        commit = commit_onto(repo, base, gone, "메일로 옮긴 요약 지움: " + ", ".join(Path(p).stem for p in gone))
+        commit = commit_onto(repo, base, gone, say("메일로 옮긴 요약 지움: ", "Remove summaries already taken in: ")
+                             + ", ".join(Path(p).stem for p in gone))
         if git("push", "-q", "origin", f"{commit}:refs/heads/{MAIN_BRANCH}", cwd=repo, check=False).returncode == 0:
-            log.info("main 에 있던 답을 기록으로 옮기고 지웠습니다: %s", ", ".join(gone))
+            log.info(say("main 에 있던 답을 기록으로 옮기고 지웠습니다: %s",
+                         "Moved the answers on main into the records and deleted them: %s"), ", ".join(gone))
             return
-    log.warning("main 의 %s/ 에 있는 답을 지우지 못했습니다. 기록에는 옮겼으니 직접 지워도 됩니다.", REVIEW_DIR)
+    log.warning(say("main 의 %s/ 에 있는 답을 지우지 못했습니다. 기록에는 옮겼으니 직접 지워도 됩니다.",
+                    "Could not delete the answers in %s/ on main. They are already in the records, so you may delete them "
+                    "yourself."), REVIEW_DIR)
 
 
 # --------------------------------------------------------------------------- 저장소에서 일하는 AI 가 쓰는 명령
@@ -653,72 +700,100 @@ def waiting(store: Store, cfg: Config, interests: Interests, today: dt.date, ski
 
 def author_names(p: Paper) -> str:
     names = [a.short for a in p.authors]
-    return (", ".join(names[:8]) + (f" … 외 {len(names) - 8}명" if len(names) > 8 else "")) or "(없음)"
+    more = len(names) - 8
+    return (", ".join(names[:8]) + (say(f" … 외 {more}명", f" … and {more} more") if more > 0 else "")) or say("(없음)", "(none)")
+
+
+def kind_text(p: Paper) -> str:
+    """후보 설명에 적는 논문의 종류."""
+    if p.preprint:
+        return say("프리프린트 (동료심사 전)", "preprint (not peer reviewed)")
+    return say("리뷰 논문", "review article") if p.is_review else say("학술지 논문", "journal article")
 
 
 def _full_text_line(store: Store, key: str) -> str:
     path = store.fulltext_path(key).relative_to(store.root.parent)
-    return f"{path} ({len(store.fulltext(key)):,}자)"
+    return say(f"{path} ({len(store.fulltext(key)):,}자)", f"{path} ({len(store.fulltext(key)):,} characters)")
 
 
 def _rule_text(sec: Section, cfg: Config) -> str:
     rule = cfg.period(sec.period.kind)
     if sec.period.kind == "daily":
         floor = related_floor(cfg)
-        return (f"[요약할 논문 규칙] {floor}점 이상과 주목 저자의 논문을 점수 높은 순으로 {rule.count_label} 요약합니다. "
-                f"{cfg.must_read_score}점 이상은 '꼭 볼 논문'(주요 결과 5개), 나머지는 주요 결과 3개로 짧게 씁니다. 주목 저자가 없는 "
-                f"{floor}점 미만 논문은 점수와 이유만 메일 맨 아래에 실립니다. 고르는 일은 프로그램이 점수로 합니다.")
-    return (f"[꼭 볼 논문 규칙] {rule.count_label}: {cfg.must_read_score}점 이상을 점수 높은 순으로 최대 "
-            f"{rule.max_papers}편, 모자라면 {FILL_FLOOR}점 이상에서 다음 점수 순으로 {rule.min_papers}편까지 채움. "
-            "고르는 일은 프로그램이 점수로 합니다.")
+        return say(f"[요약할 논문 규칙] {floor}점 이상과 주목 저자의 논문을 점수 높은 순으로 {rule.count_label} 요약합니다. "
+                   f"{cfg.must_read_score}점 이상은 '꼭 볼 논문'(주요 결과 5개), 나머지는 주요 결과 3개로 짧게 씁니다. 주목 저자가 없는 "
+                   f"{floor}점 미만 논문은 점수와 이유만 메일 맨 아래에 실립니다. 고르는 일은 프로그램이 점수로 합니다.",
+                   f"[Which papers to summarize] Papers with {floor} points or more, and papers by authors to follow, in order "
+                   f"of score ({rule.count_label}). {cfg.must_read_score} points or more is a 'must-read paper' (5 main results). "
+                   f"Keep the others short, with 3 main results. Papers under {floor} points without an author to follow only "
+                   "show their score and reason at the bottom of the mail. The program does the picking, by score.")
+    return say(f"[꼭 볼 논문 규칙] {rule.count_label}: {cfg.must_read_score}점 이상을 점수 높은 순으로 최대 "
+               f"{rule.max_papers}편, 모자라면 {FILL_FLOOR}점 이상에서 다음 점수 순으로 {rule.min_papers}편까지 채움. "
+               "고르는 일은 프로그램이 점수로 합니다.",
+               f"[Must-read papers] {rule.count_label} papers: up to {rule.max_papers} with {cfg.must_read_score} points or more, "
+               f"in order of score. If there are too few, the next best with {FILL_FLOOR} points or more fill it up to "
+               f"{rule.min_papers}. The program does the picking, by score.")
 
 
 def _earlier_lines(sec: Section, store: Store, p: Paper) -> list[str]:
     """앞선 메일에서 평가한 후보 하나: 점수·이유·결론. 새로 읽어야 할 것이 있으면 그것도."""
     e = sec.earlier_scores[p.key]
     s = sec.earlier_summaries.get(p.key)
-    lines = [f"- {p.key} · {e['score']}점 ({e['from']}) · {p.title} — {e['reason']}"]
+    lines = [say(f"- {p.key} · {e['score']}점 ({e['from']}) · {p.title} — {e['reason']}",
+                 f"- {p.key} · {e['score']} points ({e['from']}) · {p.title} — {e['reason']}")]
     if s:
         read = s.get("basis") == "full_text"
-        lines.append(f"    앞선 결론({'전문' if read else '초록'} 기준): " + " / ".join(s["conclusions"]))
+        lines.append(say(f"    앞선 결론({'전문' if read else '초록'} 기준): ",
+                         f"    Earlier conclusions (from the {'full text' if read else 'abstract'}): ")
+                     + " / ".join(s["conclusions"]))
         if not read and p.key in sec.full_text:
-            lines.append(f"    전문이 그 뒤에 들어왔습니다: {_full_text_line(store, p.key)}. 꼭 볼 논문이 되면 이 파일을 읽고 요약을 "
-                         "고친 뒤 basis 를 \"full_text\" 로 바꾸세요.")
+            lines.append(say(f"    전문이 그 뒤에 들어왔습니다: {_full_text_line(store, p.key)}. 꼭 볼 논문이 되면 이 파일을 읽고 요약을 "
+                             "고친 뒤 basis 를 \"full_text\" 로 바꾸세요.",
+                             f"    The full text came in later: {_full_text_line(store, p.key)}. If this becomes a must-read "
+                             "paper, read the file, revise the summary and change basis to \"full_text\"."))
     elif e["score"] >= FILL_FLOOR:      # 아직 요약이 없는 논문: 꼭 볼 논문이 될 수 있으니 읽을거리를 준다
         if p.key in sec.full_text:
-            lines.append(f"    전문: {_full_text_line(store, p.key)}, 이 파일을 읽으세요")
-        lines += ["    초록: " + (p.abstract or "(초록 없음)").replace("\n", " ")]
+            lines.append(say(f"    전문: {_full_text_line(store, p.key)}, 이 파일을 읽으세요",
+                             f"    Full text: {_full_text_line(store, p.key)}, please read this file"))
+        lines += [say("    초록: ", "    Abstract: ") + (p.abstract or say("(초록 없음)", "(no abstract)")).replace("\n", " ")]
     return lines
 
 
 def describe(sec: Section, store: Store, cfg: Config) -> str:
     """저장소에서 일하는 AI 가 읽을 후보 설명."""
     lines = []
-    head = f"## 테마: {sec.theme}" if sec.theme else "## 내 관심사"
-    lines += [head, "", "[내 연구] (평가·요약의 기준)", sec.profile.research_text() or "(연구 요약이 비어 있음)", ""]
+    head = say(f"## 테마: {sec.theme}", f"## Theme: {sec.theme}") if sec.theme else say("## 내 관심사", "## My interests")
+    lines += [head, "", say("[내 연구] (평가·요약의 기준)", "[My research] (the yardstick for scores and summaries)"),
+              sec.profile.research_text() or say("(연구 요약이 비어 있음)", "(the research summary is empty)"), ""]
     lines.append(_rule_text(sec, cfg))
     earlier = [p for p in sec.candidates if p.key in sec.earlier_scores]
     fresh = [p for p in sec.candidates if p.key not in sec.earlier_scores]
     if earlier:
-        lines += ["", f"[앞선 메일에서 이미 점수를 매긴 후보 {len(earlier)}편] 점수가 틀에 채워져 있습니다. "
-                      "이 기간 전체를 견줘 보고 고칠 점수만 고치세요."]
+        lines += ["", say(f"[앞선 메일에서 이미 점수를 매긴 후보 {len(earlier)}편] 점수가 틀에 채워져 있습니다. "
+                          "이 기간 전체를 견줘 보고 고칠 점수만 고치세요.",
+                          f"[Candidates already scored in earlier mails: {len(earlier)}] Their scores are filled in. Compare "
+                          "them across this whole period and change only the scores that need it.")]
         for p in earlier:
             lines += _earlier_lines(sec, store, p)
-    lines += ["", f"[새로 평가할 후보 {len(fresh)}편]"]
+    lines += ["", say(f"[새로 평가할 후보 {len(fresh)}편]", f"[New candidates to rate: {len(fresh)}]")]
     for i, p in enumerate(fresh, 1):
         m = p.match(sec.theme)
         have = p.key in sec.full_text
         lines += [
             "",
             f"### {i}. {p.key}",
-            f"제목: {p.title}",
-            f"저자: {author_names(p)}",
-            f"출처: {p.journal or '?'} · {p.pub_date or p.index_date} · "
-            + ("프리프린트 (동료심사 전)" if p.preprint else ("리뷰 논문" if p.is_review else "학술지 논문"))
-            + (f" · 공개 전문 {p.pmcid}" if p.pmcid and not have else ""),
-            f"관심사 점수: {score_text(m.score)} · 겹친 관심사: {', '.join(m.labels) or '-'}",
-            f"전문: {_full_text_line(store, p.key)}, 이 파일을 읽으세요" if have else "전문: 없음 (초록만)",
-            "초록:",
-            p.abstract or "(초록 없음. 전문도 읽을 수 없으면 결론·결과는 비워 두고, 관련성에 제목만 보고 판단했다고 쓰세요)",
+            say(f"제목: {p.title}", f"Title: {p.title}"),
+            say(f"저자: {author_names(p)}", f"Authors: {author_names(p)}"),
+            say("출처: ", "Source: ") + f"{p.journal or '?'} · {p.pub_date or p.index_date} · {kind_text(p)}"
+            + (say(f" · 공개 전문 {p.pmcid}", f" · free full text {p.pmcid}") if p.pmcid and not have else ""),
+            say(f"관심사 점수: {score_text(m.score)} · 겹친 관심사: {', '.join(m.labels) or '-'}",
+                f"Interest score: {score_text(m.score)} · matched interests: {', '.join(m.labels) or '-'}"),
+            say(f"전문: {_full_text_line(store, p.key)}, 이 파일을 읽으세요",
+                f"Full text: {_full_text_line(store, p.key)}, please read this file") if have
+            else say("전문: 없음 (초록만)", "Full text: none (abstract only)"),
+            say("초록:", "Abstract:"),
+            p.abstract or say("(초록 없음. 전문도 읽을 수 없으면 결론·결과는 비워 두고, 관련성에 제목만 보고 판단했다고 쓰세요)",
+                              "(No abstract. If you cannot read the full text either, leave conclusions and results empty, "
+                              "and say in relevance that you judged by the title alone)"),
         ]
     return "\n".join(lines)

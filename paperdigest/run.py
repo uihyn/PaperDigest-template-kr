@@ -17,6 +17,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,10 +26,11 @@ from typing import Callable
 from . import ask, details, europepmc, impact, inbox, mailer, periods, render, review
 from .config import Config
 from .interests import Interests, Profile
+from .lang import many, say
 from .mailer import MailError, Secrets
 from .match import Matcher
 from .models import Paper
-from .periods import korean_date
+from .periods import show_date
 from .store import REQUEST_FILE, Store, normalize_title, open_data
 
 log = logging.getLogger("paperdigest")
@@ -158,8 +160,11 @@ def collect(ctx: Context) -> list[Paper]:
         batch["down_since"] = down.get("since", "")
     st["batches"][ctx.today.isoformat()] = batch
     st["collected_through"] = end.isoformat()
-    ctx.note(f"모으기: Europe PMC {start} ~ {end} 에 들어온 논문 중 검색식에 맞는 {hits}편 → 새 관심 논문 {len(kept)}편")
-    ctx.commit(f"모음 {ctx.today}: 새 관심 논문 {len(kept)}편")
+    ctx.note(say(f"모으기: Europe PMC {start} ~ {end} 에 들어온 논문 중 검색식에 맞는 {hits}편 → 새 관심 논문 {len(kept)}편",
+                 f"Collecting: Europe PMC added {many(hits, 'paper')} matching the queries from {start} to {end} → "
+                 f"{many(len(kept), 'new match', 'new matches')}"))
+    ctx.commit(say(f"모음 {ctx.today}: 새 관심 논문 {len(kept)}편",
+                   f"Collected {ctx.today}: {many(len(kept), 'new match', 'new matches')}"))
     return kept
 
 
@@ -171,13 +176,13 @@ def next_periodic_label(ctx: Context) -> str:
         d = ctx.today + dt.timedelta(days=i)
         for period in periods.due_on(d, ctx.cfg):
             if period.kind == "weekly":
-                return f"{korean_date(d)} {period.mail_name}"
+                return say(f"{show_date(d)} {period.mail_name}", f"{period.mail_name} mail on {show_date(d)}")
     return ""
 
 
 def send_mail(ctx: Context, mail: render.Mail) -> bool:
     if ctx.mail_off:
-        ctx.note(f"보내지 못함 (메일 비밀값 없음): {mail.subject}")
+        ctx.note(say(f"보내지 못함 (메일 비밀값 없음): {mail.subject}", f"Not sent (mail secrets missing): {mail.subject}"))
         return False
     try:
         ctx.sender(mail, ctx.secrets, ctx.cfg)
@@ -185,7 +190,7 @@ def send_mail(ctx: Context, mail: render.Mail) -> bool:
         ctx.errors.append(f"{mail.subject}: {e}")
         log.error("✘ %s", e)
         return False
-    ctx.note(f"보냄: {mail.subject}")
+    ctx.note(say(f"보냄: {mail.subject}", f"Sent: {mail.subject}"))
     return True
 
 
@@ -200,9 +205,11 @@ def late_note(ctx: Context) -> str:
     except (TypeError, ValueError):
         return ""
     t = t.replace(tzinfo=ctx.cfg.tz) if t.tzinfo is None else t.astimezone(ctx.cfg.tz)
-    when = t.strftime("%H:%M") if t.date() == ctx.today else f"{korean_date(t.date())} {t:%H:%M}"
-    return (f"논문 검색 서버(Europe PMC)가 {when}부터 한동안 응답하지 않아 평소({send_at:%H:%M})보다 늦게 보냅니다. "
-            "그사이 들어온 논문도 모두 담았습니다.")
+    when = t.strftime("%H:%M") if t.date() == ctx.today else f"{show_date(t.date())} {t:%H:%M}"
+    return say(f"논문 검색 서버(Europe PMC)가 {when}부터 한동안 응답하지 않아 평소({send_at:%H:%M})보다 늦게 보냅니다. "
+               "그사이 들어온 논문도 모두 담았습니다.",
+               f"The paper search server (Europe PMC) did not answer for a while from {when}, so this mail is later than "
+               f"usual ({send_at:%H:%M}). Papers that came in meanwhile are all included.")
 
 
 def ask_file(ctx: Context, profile: Profile, mails: list[periods.Period]) -> ask.Ask | None:
@@ -211,8 +218,9 @@ def ask_file(ctx: Context, profile: Profile, mails: list[periods.Period]) -> ask
         found = [(m, [review.build_section(ctx.store, ctx.cfg, profile, m)]) for m in mails]
         return ask.attachment(ctx.store, ctx.cfg, [(m, secs) for m, secs in found if secs[0].candidates])
     except Exception as e:
-        log.exception("AI 채팅용 첨부 파일 오류")
-        ctx.warnings.append(f"AI 채팅용 첨부 파일을 만들지 못해 빼고 보냅니다: {e}")
+        log.exception(say("AI 채팅용 첨부 파일 오류", "Error while making the file for AI chats"))
+        ctx.warnings.append(say(f"AI 채팅용 첨부 파일을 만들지 못해 빼고 보냅니다: {e}",
+                                f"Could not make the file for AI chats, so the mail goes without it: {e}"))
         return None
 
 
@@ -223,6 +231,7 @@ def send_daily(ctx: Context) -> None:
     for profile in ctx.interests.profiles:
         if "daily" not in profile.mails:
             continue
+        theme = f" · {profile.name}" if profile.name else ""
         last = ctx.store.state["daily"].get(profile.name, "")
         if last >= ctx.today.isoformat():
             continue
@@ -241,10 +250,10 @@ def send_daily(ctx: Context) -> None:
             if not send_mail(ctx, mail):
                 continue
         else:
-            ctx.note(f"매일 메일{' · ' + profile.name if profile.name else ''}: 새 관심 논문이 없어 보내지 않음")
+            ctx.note(say(f"매일 메일{theme}: 새 관심 논문이 없어 보내지 않음", f"Daily mail{theme}: no new matches, so nothing was sent"))
         ctx.store.state["daily"][profile.name] = ctx.today.isoformat()
-        ctx.commit(f"매일 메일 {ctx.today}{' · ' + profile.name if profile.name else ''}: {len(papers)}편"
-                   + (f" (AI 평가 {len(reviews)}편)" if reviews else ""))
+        ctx.commit(say(f"매일 메일 {ctx.today}{theme}: {len(papers)}편", f"Daily mail {ctx.today}{theme}: {many(len(papers), 'paper')}")
+                   + (say(f" (AI 평가 {len(reviews)}편)", f" ({len(reviews)} rated by an AI)") if reviews else ""))
 
 
 def send_daily_again(ctx: Context) -> None:
@@ -266,7 +275,9 @@ def send_daily_again(ctx: Context) -> None:
             queue[pid].remove(profile.name)
             if not queue[pid]:
                 del queue[pid]
-        ctx.commit(f"매일 메일 요약본 {', '.join(mine)}{' · ' + profile.name if profile.name else ''}: AI 평가 {len(reviews)}편")
+        theme = f" · {profile.name}" if profile.name else ""
+        ctx.commit(say(f"매일 메일 요약본 {', '.join(mine)}{theme}: AI 평가 {len(reviews)}편",
+                       f"Daily mail again with summaries {', '.join(mine)}{theme}: {len(reviews)} rated by an AI"))
 
 
 # --------------------------------------------------------------------------- 전문 받아 두기
@@ -290,13 +301,14 @@ def refresh_pmcids(ctx: Context) -> None:
     try:
         found = ctx.pmcids([p.pmid for p in papers])
     except europepmc.SourceError as e:
-        log.info("PMC 번호를 확인하지 못했습니다 (다음 실행에서 다시): %s", e)
+        log.info(say("PMC 번호를 확인하지 못했습니다 (다음 실행에서 다시): %s", "Could not check PMC numbers (will retry in the next run): %s"), e)
         tries["PMC"] = tries.get("PMC", 0) + 1
         return
     tries["PMC"] = FULLTEXT_TRIES
     n = ctx.store.update_papers({p.key: {"pmcid": found[p.pmid]} for p in papers if p.pmid in found})
     if n:
-        ctx.note(f"PMC 번호 확인: 모은 뒤에 공개 전문이 올라온 논문 {n}편")
+        ctx.note(say(f"PMC 번호 확인: 모은 뒤에 공개 전문이 올라온 논문 {n}편",
+                     f"PMC numbers checked: {many(n, 'paper')} became free to read after collection"))
 
 
 def _fulltext_wanted(ctx: Context):
@@ -328,7 +340,7 @@ def prepare_fulltext(ctx: Context, budget: float = FULLTEXT_BUDGET) -> None:
         got = 0
         for p in _fulltext_wanted(ctx):
             if ctx.timer() > deadline:     # 서버가 느릴 때 실행이 너무 길어지지 않게
-                ctx.note("전문 받기: 오래 걸려 나머지는 다음 실행에서 받습니다")
+                ctx.note(say("전문 받기: 오래 걸려 나머지는 다음 실행에서 받습니다", "Full texts: taking long, so the rest is left for the next run"))
                 break
             try:
                 text = ctx.fulltext(p)
@@ -340,12 +352,12 @@ def prepare_fulltext(ctx: Context, budget: float = FULLTEXT_BUDGET) -> None:
                 ctx.store.save_fulltext(p.key, text)
                 got += 1
         if got:
-            ctx.note(f"전문 받기: {got}편")
+            ctx.note(say(f"전문 받기: {got}편", f"Full texts: {got} saved"))
     batch = ctx.store.batch(ctx.today.isoformat())
     if batch is not None:
         batch["prepared"] = True
     write_request(ctx)
-    ctx.commit("전문 받아 둠")
+    ctx.commit(say("전문 받아 둠", "Full texts saved"))
 
 
 def write_request(ctx: Context) -> None:
@@ -354,8 +366,9 @@ def write_request(ctx: Context) -> None:
         mails = review.waiting(ctx.store, ctx.cfg, ctx.interests, ctx.today, sent_too=True)
         ctx.store.save_request(ask.request(ctx.store, ctx.cfg, mails, ctx.today))
     except Exception as e:
-        log.exception("AI 에게 줄 부탁 글 오류")
-        ctx.warnings.append(f"AI 예약 작업이 읽을 {REQUEST_FILE} 을 새로 쓰지 못했습니다: {e}")
+        log.exception(say("AI 에게 줄 부탁 글 오류", "Error while writing the request for AIs"))
+        ctx.warnings.append(say(f"AI 예약 작업이 읽을 {REQUEST_FILE} 을 새로 쓰지 못했습니다: {e}",
+                                f"Could not rewrite {REQUEST_FILE}, which scheduled AI tasks read: {e}"))
 
 
 # --------------------------------------------------------------------------- 정기 메일
@@ -375,11 +388,11 @@ def send_periodic(ctx: Context, force: bool) -> None:
             if mode in ("review", "empty"):
                 continue
             sec = review.build_section(ctx.store, ctx.cfg, profile, period, data)
-            label = f"{period.name} 메일 {period.id}" + (f" · {profile.name}" if profile.name else "")
+            label = say(f"{period.name} 메일", f"{period.name} mail") + f" {period.id}" + (f" · {profile.name}" if profile.name else "")
             if not sec.candidates:
                 status[profile.name] = {"mode": "empty", "at": ctx.now.isoformat(timespec="minutes")}
-                ctx.note(f"{label}: 이 기간에 관심 논문이 없어 보내지 않음")
-                ctx.commit(f"{period.id}: 관심 논문 없음")
+                ctx.note(say(f"{label}: 이 기간에 관심 논문이 없어 보내지 않음", f"{label}: no matches in this period, so nothing was sent"))
+                ctx.commit(say(f"{period.id}: 관심 논문 없음", f"{period.id}: no matches"))
                 continue
             ctx.journals.label(sec.candidates)
             rsec = review.section_data(data, profile.name)
@@ -393,7 +406,8 @@ def send_periodic(ctx: Context, force: bool) -> None:
                 if send_mail(ctx, mail):
                     status[profile.name] = {"mode": "review", "at": ctx.now.isoformat(timespec="minutes"),
                                             "papers": len(picks)}
-                    ctx.commit(f"{period.id}: AI 요약 메일 ({len(picks)}편)")
+                    ctx.commit(say(f"{period.id}: AI 요약 메일 ({len(picks)}편)",
+                                   f"{period.id}: mail with AI summaries ({many(len(picks), 'paper')})"))
             elif mode == "fallback":
                 continue   # 후보 메일은 보냈고 요약을 기다리는 중
             elif force or period.send_date < ctx.today or ctx.now >= wait_until:
@@ -401,9 +415,11 @@ def send_periodic(ctx: Context, force: bool) -> None:
                                        ask=ask_file(ctx, profile, [period]))
                 if send_mail(ctx, mail):
                     status[profile.name] = {"mode": "fallback", "at": ctx.now.isoformat(timespec="minutes")}
-                    ctx.commit(f"{period.id}: 후보 메일 (요약 전)")
+                    ctx.commit(say(f"{period.id}: 후보 메일 (요약 전)", f"{period.id}: candidate mail (no summaries yet)"))
             elif helper:
-                ctx.note(f"{label}: {helper} 요약을 기다리는 중 (없으면 {ctx.cfg.wait_until.strftime('%H:%M')} 뒤 후보 메일)")
+                ctx.note(say(f"{label}: {helper} 요약을 기다리는 중 (없으면 {ctx.cfg.wait_until.strftime('%H:%M')} 뒤 후보 메일)",
+                             f"{label}: waiting for the {helper} summaries (without them, the candidate mail goes out after "
+                             f"{ctx.cfg.wait_until.strftime('%H:%M')})"))
 
 
 # --------------------------------------------------------------------------- 한 번 실행
@@ -416,7 +432,7 @@ def collect_failed(ctx: Context, e: europepmc.SourceError, force: bool) -> None:
     하루(DOWN_ALARM) 넘게 계속 안 될 때만 하루 한 번 실패(빨간 X)로 알린다."""
     st = ctx.store.state
     if not e.transient:
-        ctx.errors.append(f"모으기 실패: {e}")
+        ctx.errors.append(say(f"모으기 실패: {e}", f"Collecting failed: {e}"))
         return
     down = st.get("collect_down") or {}
     try:
@@ -427,38 +443,47 @@ def collect_failed(ctx: Context, e: europepmc.SourceError, force: bool) -> None:
         since = ctx.now
     st["collect_down"] = {"since": since.isoformat(timespec="minutes"), "tries": int(down.get("tries", 0) or 0) + 1}
     if force:
-        ctx.errors.append(f"모으기: Europe PMC(논문 검색 서버)가 잠시 응답하지 않아 이번에는 논문을 모으지 못했습니다 ({e}). "
-                          "몇 분 뒤 다시 실행해 보세요.")
+        ctx.errors.append(say(f"모으기: Europe PMC(논문 검색 서버)가 잠시 응답하지 않아 이번에는 논문을 모으지 못했습니다 ({e}). "
+                              "몇 분 뒤 다시 실행해 보세요.",
+                              "Collecting: Europe PMC (the paper search server) did not answer, so no papers were collected "
+                              f"this time ({e}). Please run it again in a few minutes."))
         return
     if ctx.now - since >= DOWN_ALARM and st.get("collect_alarm") != ctx.today.isoformat():
         st["collect_alarm"] = ctx.today.isoformat()
         t = since.astimezone(ctx.cfg.tz)
-        ctx.errors.append(f"모으기: Europe PMC(논문 검색 서버)가 {korean_date(t.date())} {t:%H:%M}부터 하루 넘게 응답하지 않아 "
-                          f"매일 메일을 보내지 못하고 있습니다 ({e}). 자동 실행마다 계속 다시 모으고, 서버가 돌아오면 그사이 "
-                          "논문까지 빠짐없이 보냅니다. 며칠째 이어지면 europepmc.org 에 접속되는지, 공지가 있는지 확인해 주세요.")
+        ctx.errors.append(say(f"모으기: Europe PMC(논문 검색 서버)가 {show_date(t.date())} {t:%H:%M}부터 하루 넘게 응답하지 않아 "
+                              f"매일 메일을 보내지 못하고 있습니다 ({e}). 자동 실행마다 계속 다시 모으고, 서버가 돌아오면 그사이 "
+                              "논문까지 빠짐없이 보냅니다. 며칠째 이어지면 europepmc.org 에 접속되는지, 공지가 있는지 확인해 주세요.",
+                              "Collecting: Europe PMC (the paper search server) has not answered for more than a day, since "
+                              f"{show_date(t.date())} {t:%H:%M}, so the daily mail cannot be sent ({e}). Every automatic run "
+                              "keeps trying, and once the server is back you get everything that came in meanwhile. If this "
+                              "goes on for days, check whether europepmc.org opens and whether it shows a notice."))
         return
-    ctx.warnings.append(f"모으기: Europe PMC(논문 검색 서버)가 잠시 응답하지 않아 다음 자동 실행에서 다시 모읍니다 ({e}). "
-                        "그사이 나온 논문도 그때 함께 모읍니다.")
+    ctx.warnings.append(say(f"모으기: Europe PMC(논문 검색 서버)가 잠시 응답하지 않아 다음 자동 실행에서 다시 모읍니다 ({e}). "
+                            "그사이 나온 논문도 그때 함께 모읍니다.",
+                            "Collecting: Europe PMC (the paper search server) did not answer, so the next automatic run "
+                            f"tries again ({e}). Papers that come in meanwhile are collected then."))
 
 
-def schedule_note(cron: str, now: dt.datetime) -> str:
-    """GitHub 예약 실행이면 원래 시각과 얼마나 늦게 시작했는지 한 줄 (실행 기록의 진단용). cron 은 'M H * * *' (세계 표준시)."""
-    parts = cron.split()
-    if len(parts) != 5 or parts[2:] != ["*", "*", "*"] or not (parts[0].isdigit() and parts[1].isdigit()):
+def schedule_note(cron: str, now: dt.datetime, zone: dt.tzinfo = dt.timezone.utc) -> str:
+    """GitHub 예약 실행이면 원래 시각과 얼마나 늦게 시작했는지 한 줄 (실행 기록의 진단용). cron 은 'M H * * *' 나 'M H,H,… * * *'.
+    zone 은 cron 을 적은 시간대: 세계 표준시, 또는 실행 파일의 timezone 줄."""
+    m = re.fullmatch(r"(\d{1,2}) (\d{1,2}(?:,\d{1,2})*) \* \* \*", " ".join(cron.split()))
+    if not m:
         return ""
-    utc = now.astimezone(dt.timezone.utc)
+    there = now.astimezone(zone)
     try:
-        planned = utc.replace(hour=int(parts[1]), minute=int(parts[0]), second=0, microsecond=0)
+        today = [there.replace(hour=int(h), minute=int(m.group(1)), second=0, microsecond=0) for h in m.group(2).split(",")]
     except ValueError:
         return ""
-    if planned > utc:
-        planned -= dt.timedelta(days=1)
-    late = int((utc - planned).total_seconds() // 60)
+    planned = max(t if t <= there else t - dt.timedelta(days=1) for t in today)       # 지난 예정 시각 가운데 가장 가까운 것
+    late = int((there - planned).total_seconds() // 60)
     when = planned.astimezone(now.tzinfo).strftime("%H:%M")
     if late < 10:
-        return f"예약 실행: {when} 예정"
-    gap = f"{late // 60}시간 {late % 60}분" if late >= 60 else f"{late}분"
-    return f"예약 실행: {when} 예정이던 실행을 GitHub 가 {gap} 늦게 시작했습니다"
+        return say(f"예약 실행: {when} 예정", f"Scheduled run: planned for {when}")
+    gap = say(f"{late // 60}시간 {late % 60}분", f"{late // 60} h {late % 60} min") if late >= 60 else say(f"{late}분", f"{late} min")
+    return say(f"예약 실행: {when} 예정이던 실행을 GitHub 가 {gap} 늦게 시작했습니다",
+               f"Scheduled run: planned for {when}, but GitHub started it {gap} late")
 
 
 def take_reviews(ctx: Context) -> None:
@@ -466,9 +491,11 @@ def take_reviews(ctx: Context) -> None:
     ctx.errors += got.broken
     ctx.warnings += [w for w in got.flawed if w not in ctx.warnings]      # 한 번 실행에서 두 번 볼 때도 알림은 한 번
     if got.taken:
-        ctx.note(f"{' · '.join(sorted(set(got.taken.values())))} 요약 도착: " + ", ".join(sorted(got.taken)))
+        ctx.note(say(f"{' · '.join(sorted(set(got.taken.values())))} 요약 도착: ",
+                     f"Summaries arrived from {', '.join(sorted(set(got.taken.values())))}: ") + ", ".join(sorted(got.taken)))
     if got.taken or got.broken:
-        ctx.commit("AI 요약 옮김: " + (", ".join(sorted(got.taken)) or "없음 (읽지 못한 답)"))
+        ctx.commit(say("AI 요약 옮김: ", "AI summaries taken in: ")
+                   + (", ".join(sorted(got.taken)) or say("없음 (읽지 못한 답)", "none (an answer could not be read)")))
     if ctx.push:
         review.clean_up(ctx.repo, got)
 
@@ -480,18 +507,21 @@ def tick(ctx: Context, force: bool = False) -> None:
             try:
                 collect(ctx)
             except europepmc.SourceError as e:   # 검색 서버가 잠시 안 돼도 정기 메일 등 나머지 일은 한다
-                log.warning("모으기 실패: %s", e)
+                log.warning(say("모으기 실패: %s", "Collecting failed: %s"), e)
                 collect_failed(ctx, e, force)
         else:
-            ctx.note(f"모으기: 아직 이릅니다 ({(send_at - COLLECT_LEAD).strftime('%H:%M')}부터)")
+            ctx.note(say(f"모으기: 아직 이릅니다 ({(send_at - COLLECT_LEAD).strftime('%H:%M')}부터)",
+                         f"Collecting: too early (starts at {(send_at - COLLECT_LEAD).strftime('%H:%M')})"))
     has_batch = ctx.store.batch(ctx.today.isoformat()) is not None
     if has_batch:
         early = send_at - ctx.clock() > dt.timedelta(seconds=DETAILS_BUDGET + FULLTEXT_MARGIN)
         try:
             details.prepare(ctx, DETAILS_BUDGET if early else DETAILS_BUDGET_LATE)
         except Exception as e:   # 덧붙이는 정보 때문에 메일이 막히지 않게
-            log.exception("저자 소속·학술지 IF 오류")
-            ctx.warnings.append(f"저자 소속·학술지 IF 를 찾다 문제가 생겨 빠진 채로 보냅니다: {e}")
+            log.exception(say("저자 소속·학술지 IF 오류", "Error while looking up affiliations and journal IF"))
+            ctx.warnings.append(say(f"저자 소속·학술지 IF 를 찾다 문제가 생겨 빠진 채로 보냅니다: {e}",
+                                    "Something went wrong while looking up affiliations and journal IF, so the mail goes "
+                                    f"without some of them: {e}"))
     prepared = False
     if has_batch and not force and ctx.now < send_at:
         left = (send_at - ctx.clock()).total_seconds()
@@ -500,7 +530,9 @@ def tick(ctx: Context, force: bool = False) -> None:
             prepared = True
         wait = send_at - ctx.clock()
         if wait <= MAX_WAIT:
-            ctx.note(f"보내는 시각 {send_at.strftime('%H:%M')} 까지 {max(0, int(wait.total_seconds() // 60))}분 기다립니다")
+            ctx.note(say(f"보내는 시각 {send_at.strftime('%H:%M')} 까지 {max(0, int(wait.total_seconds() // 60))}분 기다립니다",
+                         f"Waiting {max(0, int(wait.total_seconds() // 60))} min until {send_at.strftime('%H:%M')}, the time "
+                         "to send"))
             ctx.wait_until(send_at)
             take_reviews(ctx)           # 기다리는 동안 올라온 일일 요약까지 싣는다
     if has_batch and (force or ctx.now >= send_at):
@@ -519,15 +551,18 @@ def run_once(repo: Path, cfg: Config, interests: Interests, secrets: Secrets, no
     take_reviews(ctx)
     if not secrets.ready:
         ctx.mail_off = True
-        ctx.errors.append("메일 비밀값이 없어 메일을 보내지 못했습니다: " + ", ".join(secrets.missing())
-                          + " (저장소 Settings → Secrets and variables → Actions 에 넣으세요. 논문 모으기는 계속합니다)")
+        ctx.errors.append(say("메일 비밀값이 없어 메일을 보내지 못했습니다: ",
+                              "No mail was sent, because mail secrets are missing: ") + ", ".join(secrets.missing())
+                          + say(" (저장소 Settings → Secrets and variables → Actions 에 넣으세요. 논문 모으기는 계속합니다)",
+                                " (add them in the repository: Settings → Secrets and variables → Actions. Collecting papers "
+                                "goes on)"))
     try:
         inbox.check(ctx, mailbox=ctx.mailbox, searcher=ctx.searcher)
     except Exception as e:   # 메일 창구에 문제가 있어도 매일·정기 메일은 보낸다
-        log.exception("메일 창구 오류")
-        ctx.errors.append(f"메일 창구 오류: {e}")
+        log.exception(say("메일 창구 오류", "Mail request error"))
+        ctx.errors.append(say(f"메일 창구 오류: {e}", f"Mail request error: {e}"))
     tick(ctx, force)
-    ctx.commit(f"기록 {ctx.now.strftime('%Y-%m-%d %H:%M')}")
+    ctx.commit(say(f"기록 {ctx.now.strftime('%Y-%m-%d %H:%M')}", f"Records {ctx.now.strftime('%Y-%m-%d %H:%M')}"))
     return ctx
 
 
@@ -552,7 +587,9 @@ def test_mail(repo: Path, cfg: Config, interests: Interests, secrets: Secrets, n
         details.complete(papers, journals, DETAILS_BUDGET, cfg.daily_max_cards, affiliations, approximate)
         mail = render.daily(papers, profile, cfg, now.date(), test=True)
         sender(mail, secrets, cfg)
-        sent.append(f"{mail.subject} (검색식에 맞는 {hits}편 중 관심 논문 {len(papers)}편)")
+        sent.append(say(f"{mail.subject} (검색식에 맞는 {hits}편 중 관심 논문 {len(papers)}편)",
+                        f"{mail.subject} ({many(len(papers), 'match', 'matches')} among {many(hits, 'paper')} found by the "
+                        "queries)"))
     return sent
 
 

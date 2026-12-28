@@ -17,6 +17,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from .lang import say
+
 MAX_REASON = 300
 MAX_LINE = 400
 LISTS = {"conclusions": 3, "results": 5, "relevance": 2}      # 요약 칸마다 메일에 실을 최대 개수
@@ -57,7 +59,7 @@ def parse(text: str, name: str = "") -> list[Answer]:
     out = [Answer(period=str(m.get("period") or data.get("period") or name).strip(),
                   by=str(m.get("by") or data.get("by") or "").strip(), papers=_papers(m), topics=_topics(m)) for m in mails]
     if not mails or not any(a.papers or a.topics for a in out) and any(m.get("papers") or m.get("sections") for m in mails):
-        raise AnswerError("논문마다의 점수가 보이지 않습니다")
+        raise AnswerError(say("논문마다의 점수가 보이지 않습니다", "No score per paper was found"))
     return [a for a, m in zip(out, mails) if a.papers or a.topics or m.get("period")]
 
 
@@ -70,7 +72,7 @@ def _load(text: str):
     opens = [i for i in (s.find("{"), s.find("[")) if i >= 0]
     end = max(s.rfind("}"), s.rfind("]"))
     if not opens or end < min(opens):
-        raise AnswerError("JSON 이 들어 있지 않습니다")
+        raise AnswerError(say("JSON 이 들어 있지 않습니다", "There is no JSON in it"))
     s = s[min(opens):end + 1]
     error = None
     for candidate in (s, re.sub(r",(\s*[}\]])", r"\1", s)):
@@ -78,7 +80,7 @@ def _load(text: str):
             return json.loads(candidate, strict=False)
         except json.JSONDecodeError as e:
             error = error or e
-    raise AnswerError(f"JSON 모양이 어긋났습니다 ({error.lineno}번째 줄)")
+    raise AnswerError(say(f"JSON 모양이 어긋났습니다 ({error.lineno}번째 줄)", f"The JSON is broken (line {error.lineno})"))
 
 
 def _has_papers(m: dict) -> bool:

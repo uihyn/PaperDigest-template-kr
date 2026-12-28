@@ -1,4 +1,4 @@
-"""관심사.md 읽기.
+"""관심사.md 읽기 (영어판에서는 interests.md. 어느 파일이든 한국어 제목과 영어 제목을 모두 읽는다).
 
     ## 연구 요약     자유 문단. AI 가 평가·요약할 때의 기준 (메일에는 나오지 않음)
     ## 연구 주제     한 줄에 하나
@@ -10,6 +10,9 @@
     ## 받을 메일     (테마에서, 선택) 매일 / 주간 / 월간 / 분기 / 전부
 
     # 테마: 이름     여기부터 새 테마. 첫 테마 줄 위에 적은 것은 모든 테마에 공통.
+
+영어 제목: ## Research summary / Research topics / Research claims / Keywords / Authors to follow / Exclude / Mails, # Theme: name.
+조건은 (with: …), (unless: …).
 
 '>' 로 시작하는 줄과 <!-- --> 안은 설명이라 읽지 않는다. 글머리표만 있는 빈칸 줄(`- `)도 건너뛴다
 (빈칸을 남겨 둔 파일도 읽힌다).
@@ -23,8 +26,15 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .lang import say
+
 MAIL_KINDS = ("daily", "weekly", "monthly", "quarterly")
-MAIL_NAMES = {"daily": "매일", "weekly": "주간", "monthly": "월간", "quarterly": "분기"}
+MAIL_NAMES = {"daily": ("매일", "daily"), "weekly": ("주간", "weekly"), "monthly": ("월간", "monthly"),
+              "quarterly": ("분기", "quarterly")}
+
+
+def interests_file() -> str:
+    return say("관심사.md", "interests.md")
 
 
 class InterestsError(ValueError):
@@ -73,17 +83,17 @@ class Profile:
 
     @property
     def label(self) -> str:
-        return self.name or "내 관심사"
+        return self.name or say("내 관심사", "My interests")
 
     def research_text(self) -> str:
         """AI 평가 기준과 유사도 계산에 쓰는 글: 연구 요약 + 주제 + 주장."""
         parts = []
         if self.summary:
-            parts.append("[연구 요약]\n" + self.summary)
+            parts.append(say("[연구 요약]\n", "[Research summary]\n") + self.summary)
         if self.topics:
-            parts.append("[연구 주제]\n" + "\n".join(f"- {t}" for t in self.topics))
+            parts.append(say("[연구 주제]\n", "[Research topics]\n") + "\n".join(f"- {t}" for t in self.topics))
         if self.claims:
-            parts.append("[연구 주장·가설]\n" + "\n".join(f"- {c}" for c in self.claims))
+            parts.append(say("[연구 주장·가설]\n", "[Research claims / hypotheses]\n") + "\n".join(f"- {c}" for c in self.claims))
         return "\n\n".join(parts)
 
 
@@ -109,14 +119,14 @@ _OLD_COND = re.compile(r"\s/\s*(?P<kind>함께|with)\s*[:：]\s*(?P<words>.+)$",
 _NAMED = re.compile(r"^(?P<name>[^:：]+?)\s*[:：]\s*(?P<terms>.+)$")
 
 _SECTIONS = {
-    "summary": ("연구요약", "요약", "연구소개", "소개", "내연구", "researchsummary", "summary"),
-    "topics": ("연구주제", "주제", "관심주제", "topics", "researchtopics"),
-    "claims": ("연구주장", "주장", "가설", "주장가설", "연구가설", "claims", "hypotheses"),
-    "keywords": ("키워드", "검색어", "keywords"),
+    "summary": ("연구요약", "요약", "연구소개", "소개", "내연구", "researchsummary", "summary", "myresearch"),
+    "topics": ("연구주제", "주제", "관심주제", "researchtopics", "topics"),
+    "claims": ("연구주장", "주장", "가설", "주장가설", "연구가설", "researchclaims", "claims", "hypotheses", "claimshypotheses"),
+    "keywords": ("키워드", "검색어", "keywords", "keyword"),
     "groups": ("주제어묶음", "묶음", "keywordgroups"),
-    "authors": ("주목저자", "저자", "관심저자", "authors"),
-    "exclude": ("제외어", "제외", "제외키워드", "exclude"),
-    "mails": ("받을메일", "메일", "mails"),
+    "authors": ("주목저자", "저자", "관심저자", "authorstofollow", "authors", "notedauthors"),
+    "exclude": ("제외어", "제외", "제외키워드", "exclude", "wordstoexclude", "excludedwords"),
+    "mails": ("받을메일", "메일", "mails", "mailstoget"),
     "queries": ("pubmed검색식", "검색식", "queries"),
 }
 _MAIL_WORDS = {
@@ -127,7 +137,8 @@ _MAIL_WORDS = {
     "전부": set(MAIL_KINDS), "모두": set(MAIL_KINDS), "all": set(MAIL_KINDS),
     "없음": set(), "none": set(),
 }
-_MAIL_FILLER = {"새", "논문", "주목", "메일", "주목논문"}   # '일일 새 논문, 주간 주목 논문' 처럼 메일 이름으로 적어도 됨
+# '일일 새 논문, 주간 주목 논문' 처럼 메일 이름으로 적어도 됨
+_MAIL_FILLER = {"새", "논문", "주목", "메일", "주목논문", "new", "top", "papers", "mail", "mails", "and"}
 
 
 def _norm(s: str) -> str:
@@ -172,10 +183,11 @@ class _Block:
 
 
 def _where(source: str, n: int) -> str:
-    return f"{source} {n}번째 줄"
+    return say(f"{source} {n}번째 줄", f"{source} line {n}")
 
 
-def parse(text: str, source: str = "관심사.md") -> Interests:
+def parse(text: str, source: str = "") -> Interests:
+    source = source or interests_file()
     problems: list[str] = []
     warnings: list[str] = []
     common = _Block(name=None, line=0)
@@ -220,8 +232,11 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
         if m:
             section = _section_of(m.group("name"))
             if section is None:
-                warnings.append(f"{_where(source, n)}: '## {m.group('name')}' 은(는) 모르는 제목이라 건너뜁니다. "
-                                "쓸 수 있는 제목: 연구 요약, 연구 주제, 연구 주장, 키워드, 주목 저자, 제외어, 받을 메일")
+                warnings.append(say(f"{_where(source, n)}: '## {m.group('name')}' 은(는) 모르는 제목이라 건너뜁니다. "
+                                    "쓸 수 있는 제목: 연구 요약, 연구 주제, 연구 주장, 키워드, 주목 저자, 제외어, 받을 메일",
+                                    f"{_where(source, n)}: unknown heading '## {m.group('name')}', skipped. Headings you can "
+                                    "use: Research summary, Research topics, Research claims, Keywords, Authors to follow, "
+                                    "Exclude, Mails"))
                 section = "unknown"
             continue
         if section is None or section == "unknown":
@@ -247,18 +262,23 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
         elif section == "authors":
             rest, kind, words = _cond(item)
             if kind == "unless":
-                problems.append(f"{_where(source, n)}: 저자 줄에는 (예외: …) 대신 (함께: …) 를 씁니다.")
+                problems.append(say(f"{_where(source, n)}: 저자 줄에는 (예외: …) 대신 (함께: …) 를 씁니다.",
+                                    f"{_where(source, n)}: in an author line use (with: …), not (unless: …)."))
                 continue
             name = rest.strip("`'\" ")
             if not re.search(r"[A-Za-zÀ-ÿ]", name):
-                problems.append(f"{_where(source, n)}: 저자 이름을 영문으로 적어 주세요 (예: Craig C. Mello 또는 Mello CC).")
+                problems.append(say(f"{_where(source, n)}: 저자 이름을 영문으로 적어 주세요 (예: Craig C. Mello 또는 Mello CC).",
+                                    f"{_where(source, n)}: please write the author's name in Latin letters (for example "
+                                    "Craig C. Mello or Mello CC)."))
                 continue
             cur.authors.append(AuthorLine(name=name, context=words, line=n))
         elif section == "exclude":
             rest, kind, words = _cond(item)
             if kind == "with":
-                problems.append(f"{_where(source, n)}: 제외어 줄에는 (함께: …) 대신 (예외: …) 를 씁니다. "
-                                "예: - cancer, tumor (예외: elegans, germline)")
+                problems.append(say(f"{_where(source, n)}: 제외어 줄에는 (함께: …) 대신 (예외: …) 를 씁니다. "
+                                    "예: - cancer, tumor (예외: elegans, germline)",
+                                    f"{_where(source, n)}: in an exclude line use (unless: …), not (with: …). Example: - "
+                                    "cancer, tumor (unless: elegans, germline)"))
                 continue
             terms = split_list(rest)
             if terms:
@@ -270,11 +290,15 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
                 if w in _MAIL_WORDS:
                     kinds |= _MAIL_WORDS[w]
                 elif w and w not in _MAIL_FILLER:
-                    warnings.append(f"{_where(source, n)}: '{w}' 은(는) 모르는 메일 종류입니다 (매일·주간·월간·분기·전부).")
+                    warnings.append(say(f"{_where(source, n)}: '{w}' 은(는) 모르는 메일 종류입니다 (매일·주간·월간·분기·전부).",
+                                        f"{_where(source, n)}: unknown kind of mail '{w}' (use daily, weekly, monthly, "
+                                        "quarterly or all)."))
             cur.mails = kinds
         elif section == "queries" and not warned_queries:
-            warnings.append(f"{_where(source, n)}: 'PubMed 검색식'은 이제 쓰지 않습니다. 같은 뜻을 키워드나 주목 저자 줄의 "
-                            "(함께: …) 로 적어 주세요.")
+            warnings.append(say(f"{_where(source, n)}: 'PubMed 검색식'은 이제 쓰지 않습니다. 같은 뜻을 키워드나 주목 저자 줄의 "
+                                "(함께: …) 로 적어 주세요.",
+                                f"{_where(source, n)}: 'PubMed queries' are no longer used. Write the same idea as a keyword "
+                                "or author line with (with: …)."))
             warned_queries = True
 
     profiles: list[Profile] = []
@@ -283,10 +307,13 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
         for b in blocks:
             key = _norm(b.name or "")
             if not b.name:
-                problems.append(f"{_where(source, b.line)}: 테마 이름이 비어 있습니다 (예: # 테마: piRNA 경로).")
+                problems.append(say(f"{_where(source, b.line)}: 테마 이름이 비어 있습니다 (예: # 테마: piRNA 경로).",
+                                    f"{_where(source, b.line)}: the theme has no name (example: # Theme: piRNA pathway)."))
                 continue
             if key in seen:
-                problems.append(f"{_where(source, b.line)}: 테마 이름 '{b.name}' 이(가) {seen[key]}번째 줄과 겹칩니다.")
+                problems.append(say(f"{_where(source, b.line)}: 테마 이름 '{b.name}' 이(가) {seen[key]}번째 줄과 겹칩니다.",
+                                    f"{_where(source, b.line)}: the theme name '{b.name}' is already used on line "
+                                    f"{seen[key]}."))
                 continue
             seen[key] = b.line
             profiles.append(_merge(common, b))
@@ -295,9 +322,11 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
 
     for p in profiles:
         if not p.keywords and not p.authors:
-            where = f"테마 '{p.name}'" if p.name else source
-            problems.append(f"{where}: 키워드나 주목 저자를 하나 이상 적어 주세요. 이것으로 논문을 찾습니다. "
-                            "빈칸은 AI 에게 채워 달라고 할 수 있습니다 (README.md 3단계).")
+            where = say(f"테마 '{p.name}'", f"Theme '{p.name}'") if p.name else source
+            problems.append(say(f"{where}: 키워드나 주목 저자를 하나 이상 적어 주세요. 이것으로 논문을 찾습니다. "
+                                "빈칸은 AI 에게 채워 달라고 할 수 있습니다 (README.md 3단계).",
+                                f"{where}: please write at least one keyword or author to follow. Papers are found with "
+                                "these. You can ask an AI to fill in the blanks (step 3 of README.md)."))
     if problems:
         raise InterestsError(problems)
     return Interests(profiles=profiles, themed=bool(blocks), warnings=warnings)
@@ -306,8 +335,10 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
 def _term_line(item: str, n: int, source: str, problems: list[str], warnings: list[str]) -> TermLine | None:
     rest, kind, words = _cond(item)
     if kind == "unless":
-        problems.append(f"{_where(source, n)}: 키워드 줄에는 (예외: …) 대신 (함께: …) 를 씁니다. "
-                        "빼고 싶은 말은 '## 제외어' 에 적으세요.")
+        problems.append(say(f"{_where(source, n)}: 키워드 줄에는 (예외: …) 대신 (함께: …) 를 씁니다. "
+                            "빼고 싶은 말은 '## 제외어' 에 적으세요.",
+                            f"{_where(source, n)}: in a keyword line use (with: …), not (unless: …). Words you want to leave "
+                            "out go under '## Exclude'."))
         return None
     name = ""
     m = _NAMED.match(rest)
@@ -315,14 +346,17 @@ def _term_line(item: str, n: int, source: str, problems: list[str], warnings: li
         name, rest = m.group("name").strip(), m.group("terms")
     terms = split_list(rest)
     if not terms:
-        problems.append(f"{_where(source, n)}: 키워드가 비어 있습니다.")
+        problems.append(say(f"{_where(source, n)}: 키워드가 비어 있습니다.", f"{_where(source, n)}: the keyword is empty."))
         return None
     for t in terms:
         if "*" in t and (" " in t.strip("*") or not t.endswith("*")):
-            warnings.append(f"{_where(source, n)}: '{t}' — '*' 는 한 낱말 끝에만 쓸 수 있습니다 (예: granul*).")
+            warnings.append(say(f"{_where(source, n)}: '{t}' — '*' 는 한 낱말 끝에만 쓸 수 있습니다 (예: granul*).",
+                                f"{_where(source, n)}: '{t}': '*' only works at the end of a single word (example: granul*)."))
         if "(" in t or ")" in t:
-            warnings.append(f"{_where(source, n)}: '{t}' — 괄호 속 설명은 '이름: 용어, 용어' 형식으로 쓰면 "
-                            "메일에 이름으로 보입니다.")
+            warnings.append(say(f"{_where(source, n)}: '{t}' — 괄호 속 설명은 '이름: 용어, 용어' 형식으로 쓰면 "
+                                "메일에 이름으로 보입니다.",
+                                f"{_where(source, n)}: '{t}': instead of a note in brackets, write 'name: term, term' and "
+                                "the mail shows that name."))
     return TermLine(label=name or terms[0], terms=terms, context=words, named=bool(name), line=n)
 
 
@@ -374,5 +408,6 @@ def _merge(common: _Block | None, b: _Block) -> Profile:
 
 def load(path: Path) -> Interests:
     if not path.exists():
-        raise InterestsError([f"{path.name} 파일이 없습니다. 저장소 맨 위에 관심사.md 가 있어야 합니다."])
+        raise InterestsError([say(f"{path.name} 파일이 없습니다. 저장소 맨 위에 관심사.md 가 있어야 합니다.",
+                                  f"There is no {path.name}. It must be in the top folder of the repository.")])
     return parse(path.read_text(encoding="utf-8"), source=path.name)

@@ -9,16 +9,17 @@ from dataclasses import dataclass, field
 
 from typing import TYPE_CHECKING, Callable, Iterable
 
-from . import affiliation, impact
+from . import affiliation, impact, lang
 from .abstract import abstract_view
 from .config import Config
-from .interests import Profile
+from .interests import Profile, interests_file
+from .lang import many, say
 from .lookup import LIMIT as LOOKUP_LIMIT
 from .lookup import SHOW as LOOKUP_SHOW
-from .mailcmd import HELP, HELP_INTRO, HELP_ITEMS, HELP_NOTES, SECTION_KO, clean_subject
+from .mailcmd import HELP_INTRO, clean_subject, help_items, help_notes, section_name
 from .match import Matcher, points, score_text
 from .models import Paper
-from .periods import DAILY_MAIL, Period, korean_date
+from .periods import Period, daily_mail, show_date
 from .review import related_floor
 
 if TYPE_CHECKING:
@@ -27,8 +28,8 @@ if TYPE_CHECKING:
     from .lookup import Found
 
 FONT = ("-apple-system,BlinkMacSystemFont,'Apple SD Gothic Neo','Malgun Gothic','Noto Sans KR','Segoe UI',"
-        "Roboto,Helvetica,Arial,sans-serif")
-INTERESTS_FILE = "관심사.md"
+        "Roboto,Helvetica,Arial,sans-serif",
+        "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif")
 
 
 @dataclass
@@ -72,9 +73,10 @@ def marked(text, marks: list[re.Pattern[str]] | None, on_bold: bool = False) -> 
 
 
 def subject_line(name: str, count: int, when: str, theme: str = "", test: bool = False) -> str:
-    """메일 제목: 메일 이름을 맨 앞에 ('일일 새 논문 4편 · 12월 18일', '주간 주목 논문 3편 · 12월 14~20일')."""
-    return (("[시험] " if test else "") + f"{name} {f'{count}편' if count else '없음'} · {when}"
-            + (f" · {theme}" if theme else ""))
+    """메일 제목: 메일 이름을 맨 앞에 ('일일 새 논문 4편 · 12월 18일', 'Weekly top papers: 3 · Dec 14–20')."""
+    return (say("[시험] ", "[Test] ") if test else "") \
+        + say(f"{name} {f'{count}편' if count else '없음'}", f"{name}: {count or 'none'}") \
+        + f" · {when}" + (f" · {theme}" if theme else "")
 
 
 # --------------------------------------------------------------------------- 조각
@@ -94,7 +96,8 @@ def label(text: str, top: int = 14) -> str:
 
 
 def section_head(title: str, count: int | None = None, icon: str = "") -> str:
-    n = f' <span style="font-size:15px;font-weight:500;color:#6b7280;">{count}편</span>' if count is not None else ""
+    n = (f' <span style="font-size:15px;font-weight:500;color:#6b7280;">{say(f"{count}편", count)}</span>'
+         if count is not None else "")
     return (f'<tr><td style="padding:8px 2px 12px;"><div style="font-size:19px;font-weight:800;color:#111827;'
             f'border-bottom:2px solid #e5e7eb;padding-bottom:9px;letter-spacing:-0.2px;">'
             f'{esc(icon + " " if icon else "")}{esc(title)}{n}</div></td></tr>')
@@ -148,13 +151,17 @@ def authors_html(p: Paper, hits: list[bool]) -> str:
 
     line = _join_authors(shown, name, ' <span style="color:#9ca3af;">…</span> ')
     if len(shown) < len(p.authors):
-        line += f' <span style="color:#9ca3af;">({len(p.authors)}명)</span>'
+        line += f' <span style="color:#9ca3af;">({_author_count(p)})</span>'
     out = f'<div style="margin-top:9px;font-size:13.5px;line-height:1.6;color:#4b5563;">{line}</div>'
     if places:
         line = " · ".join(esc(x) if one else f"{_sup([i])} {esc(x)}" for i, x in enumerate(places, 1))
         out += (f'<div style="font-size:12.5px;line-height:1.55;color:#6b7280;margin:1px 0 2px;">{line}'
-                + (f" · 외 {more}곳" if more else "") + "</div>")
+                + (say(f" · 외 {more}곳", f" · and {more} more") if more else "") + "</div>")
     return out
+
+
+def _author_count(p: Paper) -> str:
+    return say(f"{len(p.authors)}명", many(len(p.authors), "author"))
 
 
 def authors_text(p: Paper) -> list[str]:
@@ -166,20 +173,24 @@ def authors_text(p: Paper) -> list[str]:
     one = len(places) == 1 and all(numbers.values())
     line = _join_authors(shown, lambda i: p.authors[i].short
                          + (f" [{','.join(map(str, numbers[i]))}]" if numbers[i] and not one else ""), " … ")
-    out = [f"저자: {line}" + (f" ({len(p.authors)}명)" if len(shown) < len(p.authors) else "")]
+    out = [say("저자: ", "Authors: ") + line + (f" ({_author_count(p)})" if len(shown) < len(p.authors) else "")]
     if places:
-        out.append("소속: " + "; ".join(x if one else f"[{i}] {x}" for i, x in enumerate(places, 1))
-                   + (f" 외 {more}곳" if more else ""))
+        out.append(say("소속: ", "Affiliations: ") + "; ".join(x if one else f"[{i}] {x}" for i, x in enumerate(places, 1))
+                   + (say(f" 외 {more}곳", f" and {more} more") if more else ""))
     return out
 
 
+def _journal(p: Paper) -> str:
+    return p.journal or say("출처 미상", "Source unknown")
+
+
 def journal_text(p: Paper) -> str:
-    return (p.journal or "출처 미상") + (f" · {p.impact.label}" if p.impact else "")
+    return _journal(p) + (f" · {p.impact.label}" if p.impact else "")
 
 
 def journal_html(p: Paper, strong: bool = False) -> str:
     """학술지 이름과 IF: 'Genes Dev · IF 7.4'. strong 이면 공식 IF 를 굵게 (추정치는 그대로)."""
-    out = f"<i>{esc(p.journal or '출처 미상')}</i>"
+    out = f"<i>{esc(_journal(p))}</i>"
     if p.impact:
         label = esc(p.impact.label)
         out += " · " + (f'<b style="color:#374151;">{label}</b>' if strong and p.impact.year else label)
@@ -191,7 +202,7 @@ def venue_line(p: Paper) -> str:
     if p.pub_date:
         bits.append(esc(p.pub_date))
     if p.is_review:
-        bits.append("리뷰")
+        bits.append(say("리뷰", "Review"))
     return " · ".join(bits)
 
 
@@ -201,20 +212,26 @@ def impact_note(papers: list[Paper], day: dt.date) -> str:
     years = sorted({i.year for i in shown if i.year})
     bits = []
     if years:
-        bits.append(f"{'~'.join(map(str, dict.fromkeys((years[0], years[-1]))))}년 공식 값 (Journal Impact Factor)")
+        span = say("~", "–").join(map(str, dict.fromkeys((years[0], years[-1]))))
+        bits.append(say(f"{span}년 공식 값 (Journal Impact Factor)", f"official {span} values (Journal Impact Factor)"))
     if any(not i.year for i in shown):
-        bits.append("'추정 IF'는 공식 값을 확인하지 못한 학술지를 인용 수(OpenAlex)로 어림한 것 (대개 25% 안에서 맞음)")
+        bits.append(say("'추정 IF'는 공식 값을 확인하지 못한 학술지를 인용 수(OpenAlex)로 어림한 것 (대개 25% 안에서 맞음)",
+                        "'est. IF' is an estimate from citation counts (OpenAlex) for journals without a confirmed official "
+                        "value (usually within 25%)"))
     note = f"<br><b>IF</b> · {'. '.join(bits)}" if bits else ""
     if years and impact.outdated(years[-1], day):
-        note += f". 새 IF 가 나왔으니 AI 에게 '{impact.TABLE_FILE} 를 올해 IF 로 고쳐 줘' 라고 해 보세요"
+        table = impact.table_file()
+        note += say(f". 새 IF 가 나왔으니 AI 에게 '{table} 를 올해 IF 로 고쳐 줘' 라고 해 보세요",
+                    f". This year's impact factors are out: try asking your AI to 'update {table} with this year's impact factors'")
     return note
 
 
 def links_html(p: Paper, basis: str) -> str:
-    out = "".join(f'<a href="{esc(url)}" style="color:#2563eb;text-decoration:none;margin-right:14px;'
-                  f'white-space:nowrap;">{esc(name)} ↗</a>' for name, url in p.links)
+    """링크와 요약 근거 한 줄. 사이의 빈칸에서 줄이 바뀌고(좁은 휴대폰 화면), 긴 근거 글은 자기 칸 안에서 바뀐다."""
+    out = "".join(f'<a href="{esc(url)}" style="color:#2563eb;text-decoration:none;margin-right:10px;'
+                  f'white-space:nowrap;">{esc(name)} ↗</a> ' for name, url in p.links)
     return (f'<div style="margin-top:14px;font-size:13.5px;line-height:1.8;">{out}'
-            f'<span style="color:#9ca3af;white-space:nowrap;">요약 근거: {esc(basis)}</span></div>')
+            f'<span style="color:#9ca3af;display:inline-block;">{say("요약 근거", "Based on")}: {esc(basis)}</span></div>')
 
 
 def bullets(items: list[str], ordered: bool = False, size: int = 15, marks: list[re.Pattern[str]] | None = None) -> str:
@@ -235,19 +252,26 @@ def title_list(items: list[tuple[str, str, str]]) -> str:
     return "".join(rows)
 
 
+def _theme_label(theme: str) -> str:
+    return f'{say("테마", "Theme")} · {esc(theme)}'
+
+
 def page(subject: str, kicker: str, heading: str, sub: str, rows: list[str], footer: str, theme: str = "",
          preheader: str = "") -> str:
     theme_pill = (f' <span style="display:inline-block;margin-left:4px;padding:2px 10px;border-radius:999px;'
-                  f'background:#ede9fe;color:#5b21b6;font-size:12px;font-weight:700;">테마 · {esc(theme)}</span>'
+                  f'background:#ede9fe;color:#5b21b6;font-size:12px;font-weight:700;">{_theme_label(theme)}</span>'
                   if theme else "")
+    sender = say(f"PaperDigest 가 자동으로 보낸 메일입니다. 키워드·주장·저자는 저장소의 {interests_file()} 에서 바꿉니다.",
+                 "PaperDigest sent this mail automatically. Change your keywords, claims and authors in "
+                 f"{interests_file()} in your repository.")
     return f"""<!DOCTYPE html>
-<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="{lang.current()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light"><title>{esc(subject)}</title></head>
 <body style="margin:0;padding:0;background:#f3f4f6;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;">{esc(preheader)}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f3f4f6;">
 <tr><td align="center" style="padding:24px 10px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:680px;font-family:{FONT};color:#111827;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:680px;font-family:{say(*FONT)};color:#111827;">
 <tr><td style="padding:2px 4px 18px;">
 <div style="font-size:13px;font-weight:600;color:#6b7280;">{esc(kicker)}{theme_pill}</div>
 <div style="font-size:25px;font-weight:800;margin-top:6px;letter-spacing:-0.4px;line-height:1.3;">{esc(heading)}</div>
@@ -255,7 +279,7 @@ def page(subject: str, kicker: str, heading: str, sub: str, rows: list[str], foo
 </td></tr>
 {''.join(rows)}
 <tr><td style="padding:8px 4px 0;font-size:12px;line-height:1.8;color:#6b7280;">{footer}
-<div style="margin-top:6px;color:#9ca3af;">paper-digest 가 자동으로 보낸 메일입니다. 키워드·주장·저자는 저장소의 {INTERESTS_FILE} 에서 바꿉니다.</div>
+<div style="margin-top:6px;color:#9ca3af;">{sender}</div>
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -265,11 +289,11 @@ def page(subject: str, kicker: str, heading: str, sub: str, rows: list[str], foo
 
 def _common_pills(p: Paper, theme: str) -> str:
     m = p.match(theme)
-    out = "".join(pill(f"주목 저자 · {n}", "#fde8ef", "#b4235a") for n in m.noted)
+    out = "".join(pill(f"{say('주목 저자', 'Author you follow')} · {n}", "#fde8ef", "#b4235a") for n in m.noted)
     if p.preprint:
-        out += pill("프리프린트", "#fdf0c4", "#8a5300")
+        out += pill(say("프리프린트", "Preprint"), "#fdf0c4", "#8a5300")
     if p.published_from:
-        out += pill("학술지 출판 · 전에 프리프린트로 소개", "#ede9fe", "#5b21b6")
+        out += pill(say("학술지 출판 · 전에 프리프린트로 소개", "Now published · shown earlier as a preprint"), "#ede9fe", "#5b21b6")
     return out
 
 
@@ -295,32 +319,37 @@ def extract_card(p: Paper, theme: str, matcher: Matcher, marks: list[re.Pattern[
     review 는 AI 가 점수만 매기고 요약하지 않은 논문일 때 {"score", "reason", "by"}."""
     m = p.match(theme)
     marks = matcher.marks(p) if marks is None else marks
-    score = score_pill(review["score"], review["by"]) if review else pill(f"관심사 점수 {score_text(m.score)}", "#f1f3f5", "#374151")
+    score = score_pill(review["score"], review["by"]) if review else pill(_interest_score(p, theme), "#f1f3f5", "#374151")
     inner = _number(n) + score + _common_pills(p, theme)
     inner += _title_block(p, matcher.author_hits(p), marks)
     v = abstract_view(p.abstract, relevance=matcher.mentions)
     if v.empty:
-        inner += ('<div style="margin-top:14px;font-size:14.5px;color:#6b7280;">초록이 없습니다. 링크에서 원문을 '
-                  '확인하세요.</div>')
+        no_abstract = say("초록이 없습니다. 링크에서 원문을 확인하세요.", "No abstract. Please see the paper itself through the links.")
+        inner += f'<div style="margin-top:14px;font-size:14.5px;color:#6b7280;">{no_abstract}</div>'
     else:
         if v.conclusion:
             inner += (f'<div style="margin-top:14px;font-size:15.5px;font-weight:700;line-height:1.6;color:#111827;">'
                       f'{marked(v.conclusion, marks, on_bold=True)}</div>')
         if v.background:
             inner += (f'<div style="margin-top:10px;font-size:14.5px;line-height:1.65;color:#374151;">'
-                      f'<b style="color:#6b7280;">배경</b>&nbsp; {marked(v.background, marks)}</div>')
+                      f'<b style="color:#6b7280;">{say("배경", "Background")}</b>&nbsp; {marked(v.background, marks)}</div>')
         if v.results:
-            inner += label("주요 결과", 10) + bullets(v.results, size=14.5, marks=marks)
+            inner += label(say("주요 결과", "Main results"), 10) + bullets(v.results, size=14.5, marks=marks)
     if review and review.get("reason"):
         inner += _reason_line(review["reason"], marks)
     elif m.labels:
         inner += (f'<div style="margin-top:12px;font-size:13px;line-height:1.6;color:#6b7280;">'
-                  f'<b>내 관심사와 겹침</b> · {esc(" · ".join(m.labels))}</div>')
-    return _card_shell(inner + links_html(p, "초록 발췌 (AI 요약 아님)"))
+                  f'<b>{say("내 관심사와 겹침", "Matches your interests")}</b> · {esc(" · ".join(m.labels))}</div>')
+    return _card_shell(inner + links_html(p, say("초록 발췌 (AI 요약 아님)", "sentences from the abstract (not an AI summary)")))
+
+
+def _interest_score(p: Paper, theme: str) -> str:
+    """'관심사 점수 13/20'."""
+    return say("관심사 점수 ", "Interest score ") + score_text(p.match(theme).score)
 
 
 def _reason_line(reason: str, marks: list[re.Pattern[str]]) -> str:
-    return (f'<div style="margin-top:11px;font-size:13px;line-height:1.6;color:#6b7280;"><b>평가</b> · '
+    return (f'<div style="margin-top:11px;font-size:13px;line-height:1.6;color:#6b7280;"><b>{say("평가", "Assessment")}</b> · '
             f'{marked(reason, marks)}</div>')
 
 
@@ -347,17 +376,21 @@ def summary_card(p: Paper, theme: str, matcher: Matcher, n: int, score: int, rea
                   'color:#111827;">' + "".join(f'<li style="margin:3px 0;">{marked(c, marks, on_bold=True)}</li>'
                                                for c in conclusions) + "</ul>")
     if summary.get("results"):
-        inner += label("주요 결과") + bullets(summary["results"], ordered=True, size=14.5, marks=marks)
+        inner += label(say("주요 결과", "Main results")) + bullets(summary["results"], ordered=True, size=14.5, marks=marks)
     if summary.get("relevance"):
         rel = "".join(f'<div style="font-size:14.5px;line-height:1.65;color:#1f2937;margin:3px 0;">'
                       f'{marked(r, marks)}</div>' for r in summary["relevance"])
         inner += (f'<div style="background:#eff6ff;border-left:4px solid #3b82f6;border-radius:8px;padding:11px 15px;'
                   f'margin-top:14px;"><div style="font-size:13.5px;font-weight:700;color:#1e40af;margin-bottom:3px;">'
-                  f'내 연구와의 관련성</div>{rel}</div>')
+                  f'{say("내 연구와의 관련성", "Relevance to your research")}</div>{rel}</div>')
     if reason:
         inner += _reason_line(reason, marks)
-    basis = f"전문 ({by} 요약)" if summary.get("basis") == "full_text" else \
-        f"초록 ({by} 요약)" if p.abstract else "제목만 (공개된 초록·전문 없음)"
+    if summary.get("basis") == "full_text":
+        basis = say(f"전문 ({by} 요약)", f"full text (summary by {by})")
+    elif p.abstract:
+        basis = say(f"초록 ({by} 요약)", f"abstract (summary by {by})")
+    else:
+        basis = say("제목만 (공개된 초록·전문 없음)", "title only (no public abstract or full text)")
     return _card_shell(inner + links_html(p, basis))
 
 
@@ -373,22 +406,24 @@ def _keyword_groups(papers: list[Paper], theme: str, cfg: Config) -> tuple[list[
     groups: list[Group] = []
     noted = [p for p in cards if p.match(theme).noted]
     if noted:
-        groups.append(("⭐", "주목 저자의 새 논문", noted))
+        groups.append(("⭐", say("주목 저자의 새 논문", "New from authors you follow"), noted))
     others = [p for p in cards if p not in noted]
     by_name: dict[str, list[Paper]] = {}
     for p in others:
-        by_name.setdefault((p.match(theme).groups or ["관심 키워드"])[0], []).append(p)
+        by_name.setdefault((p.match(theme).groups or [say("관심 키워드", "Your keywords")])[0], []).append(p)
     if len(by_name) >= 2 or (by_name and noted):
         for g, ps in sorted(by_name.items(), key=lambda kv: -max(p.match(theme).score for p in kv[1])):
             groups.append(("📌", g, ps))
     elif others:
-        groups.append(("", "새 논문", others))
+        groups.append(("", say("새 논문", "New papers"), others))
     return groups, [p for p in papers if p not in cards]
 
 
 def _review_groups(papers: list[Paper], reviews: dict[str, dict], theme: str, cfg: Config) -> tuple[list[Group], list[Paper]]:
     """AI 가 평가한 날: 꼭 볼 논문 → 관련 논문 → 주목 저자의 다른 논문 → 아직 평가 전인 논문. 나머지는 제목만."""
-    names = [("⭐", "꼭 볼 논문"), ("📌", "관련 논문"), ("👤", "주목 저자의 다른 논문"), ("", "아직 평가 전인 논문")]
+    names = [("⭐", say("꼭 볼 논문", "Must-read papers")), ("📌", say("관련 논문", "Related papers")),
+             ("👤", say("주목 저자의 다른 논문", "Other papers by authors you follow")),
+             ("", say("아직 평가 전인 논문", "Not rated yet"))]
 
     def place(p: Paper) -> int:
         r = reviews.get(p.key)
@@ -419,27 +454,32 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     cards = [p for _, _, ps in groups for p in ps]
     n = len(papers)
     who = _names(r["by"] for r in reviews.values())
-    subject = subject_line(f"{DAILY_MAIL} 요약본" if again else DAILY_MAIL, n, korean_date(day, False), theme, test)
+    name = daily_mail() + (say(" 요약본", " with summaries") if again else "")
+    subject = subject_line(name, n, show_date(day, False), theme, test)
     rows: list[str] = []
     if test:
-        rows.append(notice(f"<b>시험 메일입니다.</b> 지난 {cfg.first_run_days}일 동안 들어온 논문으로 만들었고, 실행 기록에는 "
-                           "남지 않습니다. 이렇게 매일 아침 새 논문이 옵니다.", "yellow"))
+        rows.append(notice(say(f"<b>시험 메일입니다.</b> 지난 {cfg.first_run_days}일 동안 들어온 논문으로 만들었고, 실행 기록에는 "
+                               "남지 않습니다. 이렇게 매일 아침 새 논문이 옵니다.",
+                               f"<b>This is a test mail.</b> It was made from the papers of the last {cfg.first_run_days} days "
+                               "and leaves no trace in the records. New papers will arrive like this every day."), "yellow"))
     if late:
         rows.append(notice(esc(late), "yellow"))
     if again:
-        rows.append(notice(f"요약 없이 먼저 보낸 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(who)} 의 답을 옮겨 담았습니다."))
+        rows.append(notice(say(f"요약 없이 먼저 보낸 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(who)} 의 답을 옮겨 담았습니다.",
+                               "This mail went out earlier without summaries. Here it is again <b>with the summaries</b> that "
+                               f"{esc(who)} wrote since then.")))
 
     if len(cards) >= 4:
         toc, k = [], 0
         for icon, title, ps in groups:
             toc.append(f'<div style="margin-top:{4 if not toc else 10}px;font-size:12.5px;font-weight:700;'
-                       f'color:#374151;">{esc(icon)} {esc(title)} · {len(ps)}편</div>')
+                       f'color:#374151;">{esc(icon)} {esc(title)} · {say(f"{len(ps)}편", len(ps))}</div>')
             for p in ps:
                 k += 1
                 toc.append(f'<div style="font-size:13.5px;line-height:1.5;margin-top:4px;">'
                            f'<span style="color:#9ca3af;">{k}.</span> <a href="{esc(p.url)}" style="color:#111827;'
                            f'text-decoration:none;">{marked(p.title, matcher.marks(p))}</a></div>')
-        rows.append(box("한눈에 보기", "".join(toc)))
+        rows.append(box(say("한눈에 보기", "At a glance"), "".join(toc)))
     number = 0
     for icon, title, ps in groups:
         rows.append(section_head(title, len(ps), icon))
@@ -454,41 +494,75 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
         for p in rest[:60]:
             r = reviews.get(p.key)
             why = (f'<b>{r["score"]}/10</b> · {journal_html(p)} · {esc(r["reason"])}' if r else
-                   f"{journal_html(p)} · 관심사 점수 {score_text(p.match(theme).score)} · "
-                   f"{esc(' · '.join(p.match(theme).labels[:3]))}")
+                   f"{journal_html(p)} · {_interest_score(p, theme)} · {esc(' · '.join(p.match(theme).labels[:3]))}")
             items.append((p.title, p.url, why))
-        more = f" (이 밖에 {len(rest) - 60}편)" if len(rest) > 60 else ""
-        name = ("그 밖에 관심사가 조금 겹친 논문" if not reviews else "키워드만 겹친 논문"
-                if all(reviews.get(p.key, {"score": 10})["score"] < related_floor(cfg) for p in rest) else "그 밖의 논문")
-        rows.append(box(f"{name} {len(rest)}편{more}", title_list(items)))
+        more = say(f" (이 밖에 {len(rest) - 60}편)", " (first 60 shown)") if len(rest) > 60 else ""
+        if not reviews:
+            name = say("그 밖에 관심사가 조금 겹친 논문", "Weaker matches")
+        elif all(reviews.get(p.key, {"score": 10})["score"] < related_floor(cfg) for p in rest):
+            name = say("키워드만 겹친 논문", "Keyword matches only")
+        else:
+            name = say("그 밖의 논문", "Other papers")
+        rows.append(box(say(f"{name} {len(rest)}편{more}", f"{name}: {len(rest)}{more}"), title_list(items)))
     if not papers:
-        rows.append(box("", '<div style="font-size:14.5px;line-height:1.7;color:#4b5563;">새로 들어온 관심 논문이 '
-                            '없었습니다.</div>'))
-    if reviews:
-        about = f"점수·결론·관련성은 {esc(who)} 가 내 연구 요약과 주장을 기준으로 쓴 것입니다. 중요한 내용은 원문으로 확인하세요."
-        tail = (f" 한 주의 꼭 볼 논문은 {esc(next_review)} 메일에서 모두 견줘 다시 고릅니다." if next_review else "")
-    else:
-        about = (f"오늘은 {esc(missing)} 요약이 제시간에 오지 않아, " if missing else "") + \
-            "카드의 결론·배경·주요 결과는 초록에서 문장을 그대로 고른 것입니다 (AI 요약 아님)."
-        tail = ("" if not next_review else f" 이 가운데 꼭 볼 논문은 {esc(next_review)} 메일에서 {esc(missing)} 가 골라 요약합니다."
-                if missing else f" 한 주의 논문은 {esc(next_review)} 메일에서 다시 추려 보냅니다.")
-    rows.append(notice(about + tail))
+        rows.append(box("", _plain_text(_no_new_papers())))
+    rows.append(notice(_about_reviews(who, next_review) if reviews else _about_extracts(missing, next_review)))
     if ask:
         rows.append(ask_box(ask))
-    sub = f"새로 들어온 관심 논문 <b style=\"color:#111827;\">{n}편</b>"
+    sub = say(f"새로 들어온 관심 논문 <b style=\"color:#111827;\">{n}편</b>",
+              f"<b style=\"color:#111827;\">{many(n, 'new paper')}</b> matching your interests")
     if reviews:
         must = sum(1 for r in reviews.values() if r["score"] >= cfg.must_read_score)
-        sub += f" · 꼭 볼 논문 {must}편" if must else " · 꼭 볼 논문 없음"
-        sub += f" · {esc(who)} 평가가 높은 순" if n > 1 else ""
+        sub += say(f" · 꼭 볼 논문 {f'{must}편' if must else '없음'}", f" · {many(must, 'must-read paper') if must else 'no must-reads'}")
+        sub += say(f" · {esc(who)} 평가가 높은 순", f" · highest {esc(who)} score first") if n > 1 else ""
     elif n > 1:
-        sub += " · 관심사 점수(20점 만점)가 높은 순"
-    footer = "<b>출처</b> · Europe PMC (PubMed 학술지 논문, bioRxiv 등 프리프린트), 프리프린트 저자 소속은 Crossref"
+        sub += say(" · 관심사 점수(20점 만점)가 높은 순", " · highest interest score first (out of 20)")
+    footer = say("<b>출처</b> · Europe PMC (PubMed 학술지 논문, bioRxiv 등 프리프린트), 프리프린트 저자 소속은 Crossref",
+                 "<b>Sources</b> · Europe PMC (journal articles in PubMed, preprints from bioRxiv and others); "
+                 "affiliations of preprint authors from Crossref")
     if reviews:
-        footer += f"<br><b>평가·요약</b> · {esc(who)} · 10점 만점, {cfg.must_read_score}점 이상이 꼭 볼 논문"
+        footer += say(f"<br><b>평가·요약</b> · {esc(who)} · 10점 만점, {cfg.must_read_score}점 이상이 꼭 볼 논문",
+                      f"<br><b>Scores and summaries</b> · {esc(who)} · out of 10, must-read from {cfg.must_read_score}")
     footer += impact_note(papers, day)
     pre = " / ".join(_headline(p, reviews.get(p.key)) for p in cards[:3])
-    html_out = page(subject, f"{korean_date(day)} · {DAILY_MAIL}", f"새 논문 {n}편", sub, rows, footer, theme, pre)
+    heading = say(f"새 논문 {n}편", many(n, "new paper") if n else "No new papers")
+    html_out = page(subject, f"{show_date(day)} · {daily_mail()}", heading, sub, rows, footer, theme, pre)
     return Mail(subject, html_out, _daily_text(subject, cards + rest, theme, test, late, reviews) + _ask_text(ask), _attached(ask))
+
+
+def _plain_text(html_text: str) -> str:
+    return f'<div style="font-size:14.5px;line-height:1.7;color:#4b5563;">{html_text}</div>'
+
+
+def _no_new_papers() -> str:
+    return say("새로 들어온 관심 논문이 없었습니다.", "No new papers matched your interests.")
+
+
+def _about_reviews(who: str, next_review: str) -> str:
+    """AI 가 평가한 날의 알림: 누가 무엇을 기준으로 썼는지."""
+    out = say(f"점수·결론·관련성은 {esc(who)} 가 내 연구 요약과 주장을 기준으로 쓴 것입니다. 중요한 내용은 원문으로 확인하세요.",
+              f"{esc(who)} wrote the scores, conclusions and relevance, measured against your research summary and claims. "
+              "Please check anything important in the paper itself.")
+    if next_review:
+        out += say(f" 한 주의 꼭 볼 논문은 {esc(next_review)} 메일에서 모두 견줘 다시 고릅니다.",
+                   f" The {esc(next_review)} compares the whole week and picks the must-read papers again.")
+    return out
+
+
+def _about_extracts(missing: str, next_review: str) -> str:
+    """요약이 없는 날의 알림: 카드의 글이 어디서 왔는지. missing 은 오늘 요약이 제시간에 오지 않은 AI."""
+    out = say((f"오늘은 {esc(missing)} 요약이 제시간에 오지 않아, " if missing else "")
+              + "카드의 결론·배경·주요 결과는 초록에서 문장을 그대로 고른 것입니다 (AI 요약 아님).",
+              (f"The {esc(missing)} summaries did not arrive in time today, so the" if missing else "The")
+              + " conclusions, background and main results on the cards are sentences taken straight from the abstracts "
+              "(not an AI summary).")
+    if next_review and missing:
+        out += say(f" 이 가운데 꼭 볼 논문은 {esc(next_review)} 메일에서 {esc(missing)} 가 골라 요약합니다.",
+                   f" {esc(missing)} picks and summarizes the must-read ones for the {esc(next_review)}.")
+    elif next_review:
+        out += say(f" 한 주의 논문은 {esc(next_review)} 메일에서 다시 추려 보냅니다.",
+                   f" The {esc(next_review)} brings the best of the week together.")
+    return out
 
 
 def _names(names: Iterable[str]) -> str:
@@ -502,23 +576,39 @@ def ask_box(ask: Ask) -> str:
         return (f'<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;margin:6px 0;'
                 f'font-weight:700;color:#111827;">{esc(text)}</div>')
 
-    inner = (f'<div style="margin:0;">① 첨부 파일 <b>{esc(ask.name)}</b> 을 ChatGPT, Gemini, Claude 가운데 쓰는 AI 의 새 채팅에 올리고 '
-             f'이렇게 보내세요. 무료 요금제로도 됩니다.</div>{said(ask.say)}'
-             '<div>논문마다 점수, 핵심 결론, 주요 결과, 내 연구와의 관련성, 평가를 그 자리에서 볼 수 있습니다.</div>')
+    first = say(f"① 첨부 파일 <b>{esc(ask.name)}</b> 을 ChatGPT, Gemini, Claude 가운데 쓰는 AI 의 새 채팅에 올리고 "
+                "이렇게 보내세요. 무료 요금제로도 됩니다.",
+                f"① Upload the attached file <b>{esc(ask.name)}</b> to a new chat with the AI you use (ChatGPT, Gemini or "
+                "Claude) and send this. A free plan is enough.")
+    shows = say("논문마다 점수, 핵심 결론, 주요 결과, 내 연구와의 관련성, 평가를 그 자리에서 볼 수 있습니다.",
+                "The chat then shows each paper's score, key conclusions, main results, relevance to your research and "
+                "assessment.")
+    inner = f'<div style="margin:0;">{first}</div>{said(ask.first_words)}<div>{shows}</div>'
     if ask.paste_url:
-        inner += ('<div style="margin-top:12px;">② (선택) 메일로도 받으려면 같은 채팅에 이어서 이렇게 보내세요.</div>'
-                  f'{said(ask.say_mail)}<div>나온 상자를 통째로 복사해 <a href="{esc(ask.paste_url)}" style="color:#2563eb;">GitHub 의 '
-                  '이 화면</a>에 붙여 넣고, 오른쪽 위 <b>Commit changes…</b> 를 눌러 저장하면 몇 분 뒤 요약본 메일이 옵니다 '
-                  '(저장소 주인만 됩니다).</div>')
-    return box("AI 요약 받기", f'<div style="font-size:14px;line-height:1.65;color:#374151;">{inner}</div>')
+        link = f'<a href="{esc(ask.paste_url)}" style="color:#2563eb;">'
+        then = say("② (선택) 메일로도 받으려면 같은 채팅에 이어서 이렇게 보내세요.",
+                   "② (Optional) To get it by mail as well, send this next in the same chat.")
+        paste = say(f"나온 상자를 통째로 복사해 {link}GitHub 의 이 화면</a>에 붙여 넣고, 오른쪽 위 <b>Commit changes…</b> 를 눌러 "
+                    "저장하면 몇 분 뒤 요약본 메일이 옵니다 (저장소 주인만 됩니다).",
+                    f"Copy the whole box that appears, paste it into {link}this GitHub page</a> and press <b>Commit "
+                    "changes…</b> at the top right to save it. A mail with the summaries follows in a few minutes (this works "
+                    "only for the owner of the repository).")
+        inner += f'<div style="margin-top:12px;">{then}</div>{said(ask.mail_words)}<div>{paste}</div>'
+    return box(say("AI 요약 받기", "Get AI summaries"),
+               f'<div style="font-size:14px;line-height:1.65;color:#374151;">{inner}</div>')
 
 
 def _ask_text(ask: Ask | None) -> str:
     if not ask:
         return ""
-    return (f"\n\nAI 요약 받기: 첨부 파일 {ask.name} 을 ChatGPT, Gemini, Claude 채팅에 올리고 '{ask.say}' 라고 보내세요."
-            + (f" 메일로도 받으려면 이어서 '{ask.say_mail}' 라고 보내고, 나온 상자를 {ask.paste_url} 에 붙여 넣어 저장하세요."
-               if ask.paste_url else ""))
+    first, again = ask.first_words, ask.mail_words
+    out = say(f"AI 요약 받기: 첨부 파일 {ask.name} 을 ChatGPT, Gemini, Claude 채팅에 올리고 '{first}' 라고 보내세요.",
+              f"Get AI summaries: upload the attached file {ask.name} to a ChatGPT, Gemini or Claude chat and send '{first}'.")
+    if ask.paste_url:
+        out += say(f" 메일로도 받으려면 이어서 '{again}' 라고 보내고, 나온 상자를 {ask.paste_url} 에 붙여 넣어 저장하세요.",
+                   f" To get them by mail as well, send '{again}' next, then paste the box that appears at {ask.paste_url} and "
+                   "save it.")
+    return "\n\n" + out
 
 
 def _attached(ask: Ask | None) -> list[tuple[str, bytes, str]]:
@@ -534,21 +624,20 @@ def _headline(p: Paper, review: dict | None) -> str:
 def _daily_text(subject: str, papers: list[Paper], theme: str, test: bool, late: str, reviews: dict[str, dict]) -> str:
     lines = [subject, ""]
     if test:
-        lines += ["시험 메일입니다 (실행 기록에 남지 않음).", ""]
+        lines += [say("시험 메일입니다 (실행 기록에 남지 않음).", "This is a test mail (it leaves no trace in the records)."), ""]
     if late:
         lines += [late, ""]
     for i, p in enumerate(papers, 1):
-        m = p.match(theme)
-        r = reviews.get(p.key)
-        lines += [f"{i}. {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · "
-                  + (f"{r['by']} {r['score']}/10" if r else f"관심사 점수 {score_text(m.score)}")
-                  + (f" · 주목 저자 {', '.join(m.noted)}" if m.noted else ""), f"   {p.url}"]
+        r, noted = reviews.get(p.key), p.match(theme).noted
+        score = f"{r['by']} {r['score']}/10" if r else _interest_score(p, theme)
+        lines += [f"{i}. {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · {score}"
+                  + (f" · {say('주목 저자', 'author you follow')} {', '.join(noted)}" if noted else ""), f"   {p.url}"]
         lines += _summary_text((r or {}).get("summary") or {})
         if r and not r.get("summary"):
-            lines.append(f"   평가: {r['reason']}")
+            lines.append(f"   {say('평가', 'Assessment')}: {r['reason']}")
         lines.append("")
     if not papers:
-        lines.append("새로 들어온 관심 논문이 없었습니다.")
+        lines.append(_no_new_papers())
     return "\n".join(lines)
 
 
@@ -570,7 +659,8 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
     matcher = Matcher(profile)
     by_key = {p.key: p for p in candidates}
     rule = cfg.period(period.kind)
-    kicker = f"{korean_date(period.send_date)} · {period.mail_name}"
+    kicker = f"{show_date(period.send_date)} · {period.mail_name}"
+    n_papers = say(f"관심 논문 {len(candidates)}편", many(len(candidates), "paper"))
     rows: list[str] = []
 
     if review_sec is not None:
@@ -578,10 +668,14 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
         summaries = review_sec.get("summaries") or {}
         chosen = [by_key[k] for k in picks if k in by_key]
         subject = subject_line(period.mail_name, len(chosen), period.short_label, theme, test)
-        heading = f"{period.title} 꼭 볼 논문 {len(chosen)}편" if chosen else f"{period.title} 꼭 볼 논문 없음"
-        sub = f"{esc(period.range_label)} 관심 논문 {len(candidates)}편을 {esc(by)} 가 평가해 골랐습니다."
+        heading = say(f"{period.title} 꼭 볼 논문 {f'{len(chosen)}편' if chosen else '없음'}",
+                      f"{period.title} {many(len(chosen), 'must-read paper')}" if chosen else "No must-read papers this time")
+        sub = say(f"{esc(period.range_label)} {n_papers}을 {esc(by)} 가 평가해 골랐습니다.",
+                  f"{esc(by)} rated the {n_papers} from {esc(period.range_label)} that match your interests.")
         if late:
-            rows.append(notice(f"후보 메일로 먼저 보낸 정기 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(by)} 요약을 담았습니다."))
+            rows.append(notice(say(f"후보 메일로 먼저 보낸 정기 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(by)} 요약을 담았습니다.",
+                                   "This mail went out earlier with candidates only. Here it is again <b>with the summaries</b> "
+                                   f"that {esc(by)} wrote since then.")))
         number = {p.key: i for i, p in enumerate(chosen, 1)}
         topics = review_sec.get("topics") or []
         if topics:
@@ -598,16 +692,16 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                              f'<div style="font-size:15.5px;font-weight:700;color:#4338ca;">{esc(t.get("name"))}</div>'
                              f'<div style="font-size:14.5px;line-height:1.65;color:#374151;margin-top:3px;">'
                              f'{marked(t.get("summary"), marks)}</div>{refs}</div>')
-            rows.append(box("핵심 주제", "".join(parts)))
+            rows.append(box(say("핵심 주제", "Key topics"), "".join(parts)))
         if chosen:
-            rows.append(section_head("꼭 볼 논문", len(chosen), "⭐"))
+            rows.append(section_head(say("꼭 볼 논문", "Must-read papers"), len(chosen), "⭐"))
             for i, p in enumerate(chosen, 1):
                 s = scores.get(p.key, {})
                 rows.append(summary_card(p, theme, matcher, i, int(s.get("score", 0)), str(s.get("reason", "")),
                                          summaries.get(p.key) or {}, by))
         else:
-            rows.append(box("", '<div style="font-size:14.5px;line-height:1.7;color:#4b5563;">이번에는 기준을 넘는 '
-                                '꼭 볼 논문이 없었습니다. 아래 평가 목록을 참고하세요.</div>'))
+            rows.append(box("", _plain_text(say("이번에는 기준을 넘는 꼭 볼 논문이 없었습니다. 아래 평가 목록을 참고하세요.",
+                                                "No paper reached the must-read score this time. See the ratings below."))))
         rest = sorted((p for p in candidates if p.key not in picks),
                       key=lambda p: (-(scores.get(p.key, {}).get("score") or -1), -p.match(theme).score))
         if rest:
@@ -616,34 +710,47 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                 s = scores.get(p.key, {})
                 sc = s.get("score")
                 color = "#166534" if (sc or 0) >= 9 else "#1e40af" if (sc or 0) >= 7 else "#6b7280"
-                extra = (f'<b style="color:{color};">{sc}/10</b> · ' if isinstance(sc, int) else "평가 전 · ") + \
-                    journal_html(p) + (f" · {esc(s.get('reason'))}" if s.get("reason") else "")
+                rated = f'<b style="color:{color};">{sc}/10</b>' if isinstance(sc, int) else say("평가 전", "not rated yet")
+                extra = f"{rated} · {journal_html(p)}" + (f" · {esc(s.get('reason'))}" if s.get("reason") else "")
                 items.append((p.title, p.url, extra))
-            rows.append(box(f"함께 평가한 논문 {len(rest)}편", title_list(items)))
-        footer = (f"<b>평가·요약</b> · {esc(by)} · {cfg.must_read_score}점 이상 {rule.count_label}. "
-                  "AI 가 쓴 요약이니 중요한 내용은 원문으로 확인하세요.")
+            rows.append(box(say(f"함께 평가한 논문 {len(rest)}편", f"Also rated: {len(rest)}"), title_list(items)))
+        footer = say(f"<b>평가·요약</b> · {esc(by)} · {cfg.must_read_score}점 이상 {rule.count_label}. "
+                     "AI 가 쓴 요약이니 중요한 내용은 원문으로 확인하세요.",
+                     f"<b>Scores and summaries</b> · {esc(by)} · {rule.count_label} papers with {cfg.must_read_score}/10 or more. "
+                     "An AI wrote the summaries, so please check anything important in the paper itself.")
     else:
         ranked = sorted(candidates, key=lambda p: (-p.match(theme).score, p.key))
         chosen = ranked[:rule.max_papers]
-        kicker += " 후보"
-        subject = subject_line(f"{period.mail_name} 후보", len(chosen), period.short_label, theme, test)
-        heading = f"{period.title} 관심 논문 상위 {len(chosen)}편"
-        sub = f"{esc(period.range_label)} 관심 논문 {len(candidates)}편 가운데 관심사 점수가 높은 순입니다."
-        rows.append(notice((f"{esc(by)} 요약이 {cfg.wait_until.strftime('%H:%M')}까지 오지 않아 관심사 점수로 고른 후보를 먼저 보냅니다. "
-                            "요약이 나중에 오면 요약 메일을 한 번 더 보냅니다." if by else
-                            "AI 요약 없이 관심사 점수로 고른 후보입니다.")
-                           + (" 맨 아래 'AI 요약 받기'대로 하면 채팅으로 바로 요약을 받을 수 있습니다." if ask else ""), "yellow"))
-        rows.append(section_head("후보 논문", len(chosen)))
+        candidate = say(" 후보", " (candidates)")
+        kicker += candidate
+        subject = subject_line(period.mail_name + candidate, len(chosen), period.short_label, theme, test)
+        heading = say(f"{period.title} 관심 논문 상위 {len(chosen)}편",
+                      f"{period.title} top {many(len(chosen), 'match', 'matches')}")
+        sub = say(f"{esc(period.range_label)} {n_papers} 가운데 관심사 점수가 높은 순입니다.",
+                  f"The highest interest scores among the {n_papers} from {esc(period.range_label)} that match your interests.")
+        if by:
+            why = say(f"{esc(by)} 요약이 {cfg.wait_until.strftime('%H:%M')}까지 오지 않아 관심사 점수로 고른 후보를 먼저 보냅니다. "
+                      "요약이 나중에 오면 요약 메일을 한 번 더 보냅니다.",
+                      f"The {esc(by)} summaries had not arrived by {cfg.wait_until.strftime('%H:%M')}, so here are the candidates "
+                      "by interest score. If the summaries come later, a mail with them follows.")
+        else:
+            why = say("AI 요약 없이 관심사 점수로 고른 후보입니다.", "These candidates were picked by interest score, without AI summaries.")
+        if ask:
+            why += say(" 맨 아래 'AI 요약 받기'대로 하면 채팅으로 바로 요약을 받을 수 있습니다.",
+                       " To get summaries from a chat right away, follow 'Get AI summaries' at the bottom.")
+        rows.append(notice(why, "yellow"))
+        rows.append(section_head(say("후보 논문", "Candidates"), len(chosen)))
         rows.extend(extract_card(p, theme, matcher) for p in chosen)
         rest = ranked[len(chosen):]
         if rest:
-            items = [(p.title, p.url, f"{journal_html(p)} · 관심사 점수 {score_text(p.match(theme).score)}")
-                     for p in rest[:40]]
-            rows.append(box(f"다음 순위 후보 {len(rest)}편", title_list(items)))
+            items = [(p.title, p.url, f"{journal_html(p)} · {_interest_score(p, theme)}") for p in rest[:40]]
+            rows.append(box(say(f"다음 순위 후보 {len(rest)}편", f"Next in line: {len(rest)}"), title_list(items)))
         if ask:
             rows.append(ask_box(ask))
-        footer = ("<b>고른 기준</b> · 관심사 점수 (20점 만점: 키워드 10 · 주목 저자 5 · 연구 요약과 겹치는 정도 5). "
-                  "AI 평가 전입니다.")
+        footer = say("<b>고른 기준</b> · 관심사 점수 (20점 만점: 키워드 10 · 주목 저자 5 · 연구 요약과 겹치는 정도 5). "
+                     "AI 평가 전입니다.",
+                     "<b>How they were picked</b> · interest score (out of 20: keywords 10, authors you follow 5, similarity to "
+                     "your research summary 5). No AI has rated them yet.")
     footer += impact_note(candidates, period.send_date)
     pre = " / ".join(p.title for p in chosen[:3])
     html_out = page(subject, kicker, heading, sub, rows, footer, theme, pre)
@@ -657,19 +764,25 @@ def _periodic_text(subject: str, chosen: list[Paper], candidates: list[Paper], r
     for i, p in enumerate(chosen, 1):
         lines += [f"#{i} {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · {p.url}",
                   *_summary_text(summaries.get(p.key) or {}), ""]
-    lines.append(f"(관심 논문 {len(candidates)}편 중)")
+    lines.append(say(f"(관심 논문 {len(candidates)}편 중)", f"(out of {many(len(candidates), 'paper')} matching your interests)"))
     return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------- 메일 창구 답장
 
 REPLY_CARDS = 5      # 찾은 논문 가운데 카드로 보여 줄 편수 (나머지는 제목만)
+# 답장의 소제목 (한국어, 영어)
+ADDED, REMOVED = ("더한 것", "Added"), ("뺀 것", "Removed")
+DUPLICATES = ("이미 있어 그대로 둔 것", "Already there, left as is")
+NOT_FOUND = ("관심사에 없어 빼지 못한 것", "Not in your interests, so not removed")
+OVERVIEW = ("지금 관심사", "Your interests now")
+HOW_TO = ("메일 창구 쓰는 법", "How to write a mail request")
 
 
 def _section_lists(lists: dict[str, list[str]], size: int = 14.5) -> str:
     out = ""
     for key, items in lists.items():
-        out += (f'<div style="font-size:13px;font-weight:700;color:#374151;margin:8px 0 3px;">{esc(SECTION_KO[key])}</div>'
+        out += (f'<div style="font-size:13px;font-weight:700;color:#374151;margin:8px 0 3px;">{esc(section_name(key))}</div>'
                 + bullets(items, size=size))
     return out
 
@@ -680,7 +793,7 @@ def _tag(text: str, color: str, top: int) -> str:
 
 def _reply_subject(original: str) -> str:
     s = " ".join(clean_subject(original).split())[:150]
-    return f"Re: {s}" if s else "메일 창구 답장"
+    return f"Re: {s}" if s else say("메일 창구 답장", "Reply to your mail request")
 
 
 def _found_rows(f: "Found") -> list[str]:
@@ -689,16 +802,21 @@ def _found_rows(f: "Found") -> list[str]:
     terms = ", ".join(f.terms)
     terms = terms if len(terms) <= 90 else terms[:88] + "…"
     shown = f.papers[:LOOKUP_SHOW]
-    rows = [section_head(f"찾기 · {terms}", len(shown) if not f.problem else None, "🔎")]
-    order = "그 문장과 가까운 순" if f.sentences else "찾은 말·주목 저자·연구 요약과 가까운 순"
-    scope = (f"최근 {f.days}일 · Europe PMC 에서 {f.total:,}편"
-             + (f" (관련도 상위 {LOOKUP_LIMIT}편을 살펴봄)" if f.total > LOOKUP_LIMIT else "") + f" · {order}")
+    rows = [section_head(f"{say('찾기', 'Search')} · {terms}", len(shown) if not f.problem else None, "🔎")]
+    order = (say("그 문장과 가까운 순", "closest to your sentence first") if f.sentences else
+             say("찾은 말·주목 저자·연구 요약과 가까운 순",
+                 "closest to the search terms, the authors you follow and your research summary first"))
+    limited = say(f" (관련도 상위 {LOOKUP_LIMIT}편을 살펴봄)", f" (looked at the {LOOKUP_LIMIT} most relevant)")
+    scope = (say(f"최근 {f.days}일 · Europe PMC 에서 {f.total:,}편",
+                 f"last {many(f.days, 'day')} · {f.total:,} found in Europe PMC")
+             + (limited if f.total > LOOKUP_LIMIT else "") + f" · {order}")
     if f.problem:
-        rows.append(notice(f"{esc(f.problem)}<br>잠시 뒤 다시 보내 주세요.", "red"))
+        rows.append(notice(f"{esc(f.problem)}<br>{_send_again()}", "red"))
         return rows
     if not shown:
-        rows.append(box("", f'<div style="font-size:14.5px;line-height:1.7;color:#4b5563;">{esc(scope)}<br>찾은 논문이 '
-                            '없습니다. 말을 줄이거나 기간을 늘려 보세요 (예: <b>기간: 90일</b>).</div>'))
+        nothing = say("찾은 논문이 없습니다. 말을 줄이거나 기간을 늘려 보세요 (예: <b>기간: 90일</b>).",
+                      "No papers found. Try fewer words or a longer period (for example <b>period: 90 days</b>).")
+        rows.append(box("", _plain_text(f"{esc(scope)}<br>{nothing}")))
         return rows
     rows.append(f'<tr><td style="padding:0 4px 10px;font-size:13px;line-height:1.6;color:#6b7280;">{esc(scope)}</td></tr>')
     mine = Matcher(f.interests) if f.interests else None     # 찾은 말과 함께 내 관심사 키워드도 굵게
@@ -706,11 +824,11 @@ def _found_rows(f: "Found") -> list[str]:
                 for p in shown[:REPLY_CARDS])
     rest = shown[REPLY_CARDS:]
     if rest:
-        items = [(p.title, p.url, f"{journal_html(p)} · {esc(p.pub_date)} · 점수 {score_text(p.match(theme).score)}"
-                 + (" · 프리프린트" if p.preprint else "")) for p in rest]
-        rows.append(box(f"다음 {len(rest)}편", title_list(items)))
+        items = [(p.title, p.url, f"{journal_html(p)} · {esc(p.pub_date)} · {say('점수', 'score')} "
+                 + score_text(p.match(theme).score) + (say(" · 프리프린트", " · preprint") if p.preprint else "")) for p in rest]
+        rows.append(box(say(f"다음 {len(rest)}편", f"{len(rest)} more"), title_list(items)))
     rows.append(f'<tr><td style="padding:0 4px 16px;font-size:13.5px;"><a href="{esc(f.url)}" style="color:#2563eb;'
-                f'text-decoration:none;">Europe PMC 에서 모두 보기 ↗</a></td></tr>')
+                f'text-decoration:none;">{say("Europe PMC 에서 모두 보기", "See all in Europe PMC")} ↗</a></td></tr>')
     return rows
 
 
@@ -720,11 +838,23 @@ def _help_html() -> str:
         f'<div style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;color:#111827;'
         f'word-break:break-word;">{esc(ex)}</div>'
         f'<div style="font-size:13px;line-height:1.55;color:#6b7280;margin-top:2px;">{esc(what)}</div></td></tr>'
-        for ex, what in HELP_ITEMS)
-    notes = "".join(f'<li style="margin:3px 0;">{esc(n)}</li>' for n in HELP_NOTES)
-    return (f'<div style="font-size:14px;line-height:1.65;color:#374151;margin-bottom:8px;">{esc(HELP_INTRO)}</div>'
+        for ex, what in help_items())
+    notes = "".join(f'<li style="margin:3px 0;">{esc(n)}</li>' for n in help_notes())
+    return (f'<div style="font-size:14px;line-height:1.65;color:#374151;margin-bottom:8px;">{esc(say(*HELP_INTRO))}</div>'
             f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">{rows}</table>'
             f'<ul style="margin:10px 0 0;padding-left:18px;font-size:13px;line-height:1.6;color:#4b5563;">{notes}</ul>')
+
+
+def _help_text() -> str:
+    return "\n".join([say(*HELP_INTRO), ""] + [f"{ex}\n    {what}" for ex, what in help_items()] + ["", *help_notes()]) + "\n"
+
+
+def _send_again() -> str:
+    return say("잠시 뒤 다시 보내 주세요.", "Please send it again in a little while.")
+
+
+def _went_wrong() -> str:
+    return say("요청을 처리하다 문제가 생겼습니다.", "Something went wrong while handling your request.")
 
 
 def reply(original_subject: str, out: "Outcome", cfg: Config, now: dt.datetime, repo_url: str = "") -> Mail:
@@ -732,85 +862,95 @@ def reply(original_subject: str, out: "Outcome", cfg: Config, now: dt.datetime, 
     req = out.request
     subject = _reply_subject(original_subject)
     rows: list[str] = []
-    file_link = (f' <a href="{esc(repo_url)}/blob/main/{INTERESTS_FILE}" style="color:#2563eb;text-decoration:none;">'
-                 f'{INTERESTS_FILE} 보기 ↗</a>') if repo_url else ""
+    file_link = (f' <a href="{esc(repo_url)}/blob/main/{interests_file()}" style="color:#2563eb;text-decoration:none;">'
+                 + say(f"{interests_file()} 보기", f"Open {interests_file()}") + " ↗</a>") if repo_url else ""
     if out.error:
-        rows.append(notice(f"<b>요청을 처리하다 문제가 생겼습니다.</b> 잠시 뒤 다시 보내 주세요. ({esc(out.error)})", "red"))
+        rows.append(notice(f"<b>{_went_wrong()}</b> {_send_again()} ({esc(out.error)})", "red"))
     if out.too_big:
-        rows.append(notice("메일이 너무 커서(첨부 파일 등) 읽지 않았습니다. 첨부 없이 글로만 다시 보내 주세요.", "yellow"))
+        rows.append(notice(say("메일이 너무 커서(첨부 파일 등) 읽지 않았습니다. 첨부 없이 글로만 다시 보내 주세요.",
+                               "The mail was too big to read (attachments, for example). Please send it again as plain text "
+                               "without attachments."), "yellow"))
     if req.problems:
-        rows.append(notice("<b>읽지 못한 줄</b><br>" + "<br>".join(esc(p) for p in req.problems), "yellow"))
+        rows.append(notice(f"<b>{say('읽지 못한 줄', 'Lines that could not be read')}</b><br>"
+                           + "<br>".join(esc(p) for p in req.problems), "yellow"))
     if out.edit_error:
-        rows.append(notice(f"<b>관심사를 고치지 못했습니다.</b> {esc(out.edit_error)}", "red"))
+        rows.append(notice(f"<b>{say('관심사를 고치지 못했습니다.', 'Your interests could not be changed.')}</b> "
+                           + esc(out.edit_error), "red"))
     e = out.edit
     if e is not None:
         inner = ""
         if e.added:
-            inner += _tag("＋ 더한 것", "#166534", 0) + _section_lists(e.added)
+            inner += _tag(f"＋ {say(*ADDED)}", "#166534", 0) + _section_lists(e.added)
         if e.removed:
-            inner += _tag("－ 뺀 것", "#991b1b", 12 if inner else 0) + _section_lists(e.removed)
+            inner += _tag(f"－ {say(*REMOVED)}", "#991b1b", 12 if inner else 0) + _section_lists(e.removed)
         if e.duplicates:
-            inner += _tag("이미 있어 그대로 둔 것", "#6b7280", 12 if inner else 0) + _section_lists(e.duplicates, 13.5)
+            inner += _tag(say(*DUPLICATES), "#6b7280", 12 if inner else 0) + _section_lists(e.duplicates, 13.5)
         if e.not_found:
-            inner += (_tag("관심사에 없어 빼지 못한 것", "#92400e", 12 if inner else 0)
-                      + bullets(e.not_found, size=13.5))
+            inner += _tag(say(*NOT_FOUND), "#92400e", 12 if inner else 0) + bullets(e.not_found, size=13.5)
         if e.themes:
-            inner += f'<div style="font-size:13px;color:#6b7280;margin-top:8px;">테마 · {esc(", ".join(e.themes))}</div>'
+            inner += f'<div style="font-size:13px;color:#6b7280;margin-top:8px;">{_theme_label(", ".join(e.themes))}</div>'
         if out.saved:
-            inner += ('<div style="margin-top:12px;font-size:13.5px;line-height:1.65;color:#4b5563;">다음 자동 실행부터 '
-                      "매일·정기 메일에 반영됩니다. 잘못 들어갔으면 <b>빼기: …</b> 로 보내 주세요." + file_link + "</div>")
-        rows.append(box("관심사 고침" if out.saved else "관심사 그대로", inner))
+            when = say("다음 자동 실행부터 매일·정기 메일에 반영됩니다. 잘못 들어갔으면 <b>빼기: …</b> 로 보내 주세요.",
+                       "This takes effect in the daily and periodic mails from the next automatic run. To undo something, send "
+                       "<b>remove: …</b>.")
+            inner += f'<div style="margin-top:12px;font-size:13.5px;line-height:1.65;color:#4b5563;">{when}{file_link}</div>'
+        rows.append(box(say("관심사 고침", "Interests changed") if out.saved else say("관심사 그대로", "Interests unchanged"), inner))
     for f in out.found:
         rows.extend(_found_rows(f))
     if out.overview is not None:
         parts = []
         for name, lists in out.overview:
-            head = (f'<div style="font-size:14.5px;font-weight:800;color:#5b21b6;margin:10px 0 2px;">테마 · {esc(name)}'
+            head = (f'<div style="font-size:14.5px;font-weight:800;color:#5b21b6;margin:10px 0 2px;">{_theme_label(name)}'
                     '</div>') if name else ""
-            parts.append(head + (_section_lists(lists, 13.5) if lists else
-                                 '<div style="font-size:13.5px;color:#6b7280;">(목록 없음)</div>'))
-        rows.append(box("지금 관심사", "".join(parts) + (
+            empty = f'<div style="font-size:13.5px;color:#6b7280;">{say("(목록 없음)", "(nothing listed)")}</div>'
+            parts.append(head + (_section_lists(lists, 13.5) if lists else empty))
+        rows.append(box(say(*OVERVIEW), "".join(parts) + (
             f'<div style="margin-top:10px;font-size:13px;">{file_link}</div>' if file_link else "")))
     if out.help:
         if req.empty and not req.help and not out.too_big:
-            rows.append(notice("메일에서 명령을 찾지 못했습니다. 아래처럼 한 줄에 하나씩 '이름: 값' 으로 적어 주세요."))
-        rows.append(box("메일 창구 쓰는 법", _help_html()))
+            rows.append(notice(say("메일에서 명령을 찾지 못했습니다. 아래처럼 한 줄에 하나씩 '이름: 값' 으로 적어 주세요.",
+                                   "No command was found in your mail. Please write one per line as 'name: value', as below.")))
+        rows.append(box(say(*HOW_TO), _help_html()))
 
     n_found = sum(min(len(f.papers), LOOKUP_SHOW) for f in out.found)
+    found = say(f"찾은 논문 {n_found}편", f"{many(n_found, 'paper')} found")
     if out.error:
-        heading = "요청을 처리하지 못했어요"
+        heading = say("요청을 처리하지 못했어요", "Your request could not be handled")
     elif out.saved:
-        heading = "관심사를 고쳤어요"
+        heading = say("관심사를 고쳤어요", "Your interests are updated")
     elif out.edit_error:
-        heading = "관심사를 고치지 못했어요"
+        heading = say("관심사를 고치지 못했어요", "Your interests could not be changed")
     elif e is not None:
-        heading = "관심사는 그대로예요"
+        heading = say("관심사는 그대로예요", "Your interests stay as they were")
     elif out.found:
-        heading = f"찾은 논문 {n_found}편"
+        heading = found
     elif out.overview is not None:
-        heading = "지금 관심사"
+        heading = say(*OVERVIEW)
     else:
-        heading = "메일 창구 쓰는 법"
+        heading = say(*HOW_TO)
     bits = []
     if e is not None:
         add_n = sum(len(v) for v in e.added.values())
         rm_n = sum(len(v) for v in e.removed.values())
         if add_n:
-            bits.append(f"{add_n}개 더함")
+            bits.append(say(f"{add_n}개 더함", f"{add_n} added"))
         if rm_n:
-            bits.append(f"{rm_n}개 뺌")
-    if out.found and heading != f"찾은 논문 {n_found}편":
-        bits.append(f"찾은 논문 {n_found}편")
+            bits.append(say(f"{rm_n}개 뺌", f"{rm_n} removed"))
+    if out.found and heading != found:
+        bits.append(found)
     if bits:
         sub = esc(" · ".join(bits))
     elif out.error:
-        sub = "잠시 뒤 다시 보내 주세요."
-    elif heading == "메일 창구 쓰는 법":
-        sub = "이 주소로 메일을 보내면 관심사를 고치거나 바로 논문을 찾아 답장해 드려요."
+        sub = _send_again()
+    elif heading == say(*HOW_TO):
+        sub = say("이 주소로 메일을 보내면 관심사를 고치거나 바로 논문을 찾아 답장해 드려요.",
+                  "Send a mail to this address to change your interests or to get search results by reply.")
     else:
-        sub = "보내 주신 메일을 이렇게 처리했습니다."
-    kicker = f"{korean_date(now.date())} {now.strftime('%H:%M')} · 메일 창구"
-    footer = "<b>메일 창구</b> · 받은 메일을 규칙대로 읽어 처리합니다 (AI 아님). 찾기 출처는 Europe PMC 입니다."
+        sub = say("보내 주신 메일을 이렇게 처리했습니다.", "This is what was done with your mail.")
+    desk = say("메일 창구", "Mail requests")
+    kicker = f"{show_date(now.date())} {now.strftime('%H:%M')} · {desk}"
+    footer = f"<b>{desk}</b> · " + say("받은 메일을 규칙대로 읽어 처리합니다 (AI 아님). 찾기 출처는 Europe PMC 입니다.",
+                                      "Your mail is read by fixed rules (no AI). Searches use Europe PMC.")
     footer += impact_note([p for f in out.found for p in f.papers[:LOOKUP_SHOW]], now.date())
     pre = " / ".join(p.title for f in out.found for p in f.papers[:2]) or heading
     html_out = page(subject, kicker, heading, sub, rows, footer, "", pre)
@@ -821,38 +961,40 @@ def _reply_text(subject: str, out: "Outcome") -> str:
     lines = [subject, ""]
     req = out.request
     if out.error:
-        lines += [f"요청을 처리하다 문제가 생겼습니다. 잠시 뒤 다시 보내 주세요. ({out.error})", ""]
+        lines += [f"{_went_wrong()} {_send_again()} ({out.error})", ""]
     if out.too_big:
-        lines += ["메일이 너무 커서 읽지 않았습니다. 첨부 없이 글로만 다시 보내 주세요.", ""]
+        lines += [say("메일이 너무 커서 읽지 않았습니다. 첨부 없이 글로만 다시 보내 주세요.",
+                      "The mail was too big to read. Please send it again as plain text without attachments."), ""]
     for p in req.problems:
         lines.append(f"! {p}")
     if out.edit_error:
-        lines += [f"관심사를 고치지 못했습니다: {out.edit_error}", ""]
+        lines += [say("관심사를 고치지 못했습니다: ", "Your interests could not be changed: ") + out.edit_error, ""]
     e = out.edit
     if e is not None:
-        for title, lists in (("더한 것", e.added), ("뺀 것", e.removed), ("이미 있어 그대로 둔 것", e.duplicates)):
+        for title, lists in ((ADDED, e.added), (REMOVED, e.removed), (DUPLICATES, e.duplicates)):
             for key, items in lists.items():
-                lines += [f"[{title} · {SECTION_KO[key]}]"] + [f"- {x}" for x in items]
+                lines += [f"[{say(*title)} · {section_name(key)}]"] + [f"- {x}" for x in items]
         if e.not_found:
-            lines += ["[관심사에 없어 빼지 못한 것]"] + [f"- {x}" for x in e.not_found]
+            lines += [f"[{say(*NOT_FOUND)}]"] + [f"- {x}" for x in e.not_found]
         lines.append("")
     for f in out.found:
-        lines.append(f"[찾기 · {', '.join(f.terms)} · 최근 {f.days}일 · Europe PMC {f.total}편]")
+        lines.append(say(f"[찾기 · {', '.join(f.terms)} · 최근 {f.days}일 · Europe PMC {f.total}편]",
+                         f"[Search · {', '.join(f.terms)} · last {many(f.days, 'day')} · {f.total} in Europe PMC]"))
         if f.problem:
             lines.append(f"! {f.problem}")
         for i, p in enumerate(f.papers[:LOOKUP_SHOW], 1):
             lines += [f"{i}. {p.title}", f"   {journal_text(p)} · {p.pub_date} · {p.url}"]
         if not f.papers and not f.problem:
-            lines.append("찾은 논문이 없습니다.")
-        lines += [f"모두 보기: {f.url}", ""]
+            lines.append(say("찾은 논문이 없습니다.", "No papers found."))
+        lines += [say("모두 보기: ", "See all: ") + f.url, ""]
     if out.overview is not None:
-        lines.append("[지금 관심사]")
+        lines.append(f"[{say(*OVERVIEW)}]")
         for name, lists in out.overview:
             if name:
-                lines.append(f"# 테마: {name}")
+                lines.append(f"# {say('테마', 'Theme')}: {name}")
             for key, items in lists.items():
-                lines += [f"## {SECTION_KO[key]}"] + [f"- {x}" for x in items]
+                lines += [f"## {section_name(key)}"] + [f"- {x}" for x in items]
         lines.append("")
     if out.help:
-        lines.append(HELP)
+        lines.append(_help_text())
     return "\n".join(lines)

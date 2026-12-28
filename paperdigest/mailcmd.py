@@ -14,6 +14,8 @@
   테마: piRNA 경로                         테마로 나눈 관심사에서 고칠 테마
   관심사 / 도움말                          (한 줄에 이 낱말만) 지금 관심사 보기 / 쓰는 법
 
+영어로는 keyword, group, author, topic, claim, exclude, remove, find, period, theme, interests, help ('remove keyword: …' 도 됨).
+
 답장 메일이면 인용된 원래 메일(> 로 시작하는 줄, 'On … wrote:' 아래)은 읽지 않는다.
 """
 
@@ -25,6 +27,8 @@ import unicodedata
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 
+from .lang import say
+
 MAX_DAYS = 365
 DEFAULT_DAYS = 30
 MAX_ITEM_CHARS = 300
@@ -33,26 +37,29 @@ MAX_SEARCHES = 3        # 메일 하나에서 받는 '찾기' 수
 SENTENCE_WORDS = 4      # 찾기에서 낱말이 이만큼 이상인 덩어리는 문장으로 찾기 (lookup.py)
 
 LIST_SECTIONS = ("keywords", "authors", "topics", "claims", "exclude")
-SECTION_KO = {"keywords": "키워드", "authors": "주목 저자", "topics": "연구 주제", "claims": "연구 주장", "exclude": "제외어"}
+SECTIONS = {"keywords": ("키워드", "Keywords"), "authors": ("주목 저자", "Authors to follow"), "topics": ("연구 주제", "Research topics"),
+            "claims": ("연구 주장", "Research claims"), "exclude": ("제외어", "Exclude")}
 
 _ADD = {
     "keywords": ("키워드", "검색어", "keyword", "keywords", "kw"),
     "groups": ("묶음", "키워드묶음", "주제어묶음", "group", "groups"),
-    "authors": ("저자", "주목저자", "관심저자", "author", "authors"),
-    "topics": ("주제", "연구주제", "topic", "topics"),
-    "claims": ("주장", "연구주장", "가설", "claim", "claims", "hypothesis", "hypotheses"),
+    "authors": ("저자", "주목저자", "관심저자", "author", "authors", "follow", "authorstofollow"),
+    "topics": ("주제", "연구주제", "topic", "topics", "researchtopic", "researchtopics"),
+    "claims": ("주장", "연구주장", "가설", "claim", "claims", "researchclaim", "researchclaims", "hypothesis", "hypotheses"),
     "exclude": ("제외", "제외어", "빼는말", "exclude", "excludes", "exclusion"),
 }
 LABELS: dict[str, tuple[str, str]] = {w: ("add", sec) for sec, words in _ADD.items() for w in words}
 LABELS.update({w: ("remove", "") for w in ("빼기", "삭제", "지우기", "제거", "remove", "delete")})
-LABELS.update({w: ("search", "") for w in ("찾기", "검색", "찾아줘", "찾아", "search", "find")})
+LABELS.update({w: ("search", "") for w in ("찾기", "검색", "찾아줘", "찾아", "search", "find", "searchfor", "lookfor", "lookup")})
 LABELS.update({w: ("period", "") for w in ("기간", "period", "days")})
 LABELS.update({w: ("theme", "") for w in ("테마", "theme")})
 _ADD_SUFFIX = ("추가", "더하기", "넣기", "add")
 _REMOVE_SUFFIX = ("빼기", "삭제", "지우기", "제거", "remove", "delete")
+_ENGLISH_VERBS = {"add": "add", "remove": "remove", "delete": "remove"}     # 영어는 차례가 반대: 'remove keyword'
 
 WORDS = {"관심사": "show", "관심사보기": "show", "지금관심사": "show", "보기": "show", "목록": "show", "show": "show",
-         "list": "show", "도움말": "help", "사용법": "help", "쓰는법": "help", "help": "help"}
+         "list": "show", "interests": "show", "myinterests": "show", "showinterests": "show", "showmyinterests": "show",
+         "도움말": "help", "사용법": "help", "쓰는법": "help", "help": "help"}
 
 _LABEL_LINE = re.compile(r"^(?P<label>[^:：=\n]{1,24}?)\s*[:：=]\s*(?P<value>.*)$")
 _BULLET = re.compile(r"^(?:[-*+•·▪◦]|\d{1,2}[.)])\s+(?P<item>.*)$")
@@ -191,6 +198,11 @@ def _label_of(label: str) -> tuple[str, str] | None:
         base = key[:-len(suffix)]
         if key.endswith(suffix) and base in LABELS and LABELS[base][0] == "add":
             return LABELS[base]
+    for verb, action in _ENGLISH_VERBS.items():
+        base = key[len(verb):]
+        if key.startswith(verb) and base in LABELS and LABELS[base][0] == "add":
+            sec = LABELS[base][1]
+            return action, "keywords" if action == "remove" and sec == "groups" else sec
     return None
 
 
@@ -334,7 +346,9 @@ def parse_request(subject: str, text: str) -> Request:
         if action == "period":
             days = parse_days(value)
             if days is None:
-                req.problems.append(f"'{line}': 기간은 '30일', '2주', '3개월', '1년' 처럼 적어 주세요 (최대 {MAX_DAYS}일).")
+                req.problems.append(say(f"'{line}': 기간은 '30일', '2주', '3개월', '1년' 처럼 적어 주세요 (최대 {MAX_DAYS}일).",
+                                        f"'{line}': write the period like '30 days', '2 weeks', '3 months' or '1 year' (at "
+                                        f"most {MAX_DAYS} days)."))
             else:
                 req.days = days
             current, open_block = None, False
@@ -349,19 +363,21 @@ def parse_request(subject: str, text: str) -> Request:
         open_block = not value
     for c in [c for c in req.commands if not c.values]:
         req.commands.remove(c)
-        req.problems.append(f"'{c.line}': 값이 없어 건너뛰었습니다.")
+        req.problems.append(say(f"'{c.line}': 값이 없어 건너뛰었습니다.", f"'{c.line}': skipped, because it has no value."))
     total = 0
     for c in req.commands:
         room = max(0, MAX_ITEMS - total)
         if len(c.values) > room:
-            req.problems.append(f"'{c.line}': 한 메일에 {MAX_ITEMS}개까지만 받아 나머지는 건너뛰었습니다.")
+            req.problems.append(say(f"'{c.line}': 한 메일에 {MAX_ITEMS}개까지만 받아 나머지는 건너뛰었습니다.",
+                                    f"'{c.line}': one mail can hold up to {MAX_ITEMS} items, so the rest were skipped."))
             c.values = c.values[:room]
         total += len(c.values)
     req.commands = [c for c in req.commands if c.values]
     searches = [c for c in req.commands if c.action == "search"]
     for c in searches[MAX_SEARCHES:]:
         req.commands.remove(c)
-        req.problems.append(f"'{c.line}': 찾기는 한 메일에 {MAX_SEARCHES}번까지라 건너뛰었습니다.")
+        req.problems.append(say(f"'{c.line}': 찾기는 한 메일에 {MAX_SEARCHES}번까지라 건너뛰었습니다.",
+                                f"'{c.line}': skipped, because one mail can hold up to {MAX_SEARCHES} 'find' lines."))
     return req
 
 
@@ -374,25 +390,60 @@ def _add_values(cmd: Command, text: str) -> None:
         cmd.values += split_values(cmd.section, text)
 
 
-HELP_INTRO = "메일 본문에 한 줄에 하나씩 '이름: 값' 으로 적어 이 주소로 보내면, 그대로 고치거나 찾아서 답장으로 알려 드립니다."
-HELP_ITEMS = [
-    ("키워드: piRNA, PRG-1 (함께: elegans)", "관심사에 키워드 더하기. 쉼표로 여러 개, (함께: …) 는 그 말이 같이 나올 때만 걸리게"),
-    ("묶음: 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)", "같은 뜻의 말을 이름 붙여 한 줄로 (메일에서 그 이름으로 묶임)"),
-    ("저자: Craig C. Mello, Julie M. Claycomb", "주목 저자 더하기 (이름을 온전히 적으면 동명이인을 거름)"),
-    ("주제: piRNA biogenesis and loading", "연구 주제 더하기 (한 줄에 하나)"),
-    ("주장: piRNAs recognize targets through imperfect base-pairing", "연구 주장·가설 더하기 (관심사 점수와 AI 평가 기준이 됨)"),
-    ("제외: cancer, tumor (예외: germline)", "이 말이 있는 논문 빼기 ((예외: …) 가 같이 있으면 빼지 않음)"),
-    ("빼기: PIWI, Craig C. Mello", "관심사에서 지우기 ('키워드 빼기:' 처럼 칸을 정해도 됨)"),
-    ("찾기: piRNA, aging", "관심사는 그대로 두고 지금 찾아보기 (쉼표로 나눈 말이 모두 들어간 논문)"),
-    ("찾기: piRNAs silence transposons in aging germlines", "네 낱말 이상이면 문장으로 찾기 (그 문장과 가까운 논문 순)"),
-    ("기간: 90일", "찾아볼 기간 (기본 30일, '2주'·'3개월'·'1년'도 됨, 최대 1년)"),
-    ("테마: 미토파지", "관심사를 테마로 나눴으면 고칠 테마"),
-    ("관심사", "지금 관심사 보기 (한 줄에 이 낱말만)"),
-    ("도움말", "이 안내 다시 받기"),
+HELP_INTRO = ("메일 본문에 한 줄에 하나씩 '이름: 값' 으로 적어 이 주소로 보내면, 그대로 고치거나 찾아서 답장으로 알려 드립니다.",
+              "Write one 'name: value' per line in a mail to this address. The program changes your interests or searches as "
+              "you ask, and replies with the result.")
+HELP_ITEMS = [       # (쓰는 줄, 뜻) 을 한국어, 영어로
+    (("키워드: piRNA, PRG-1 (함께: elegans)", "관심사에 키워드 더하기. 쉼표로 여러 개, (함께: …) 는 그 말이 같이 나올 때만 걸리게"),
+     ("keyword: piRNA, PRG-1 (with: elegans)", "Add keywords. Commas separate several; (with: …) matches only when one of those "
+                                               "words is there too")),
+    (("묶음: 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)", "같은 뜻의 말을 이름 붙여 한 줄로 (메일에서 그 이름으로 묶임)"),
+     ("group: Nuclear RNAi: NRDE-2, HRDE-1 (with: elegans)", "Add related terms as one line with a name (the mail groups papers "
+                                                             "under that name)")),
+    (("저자: Craig C. Mello, Julie M. Claycomb", "주목 저자 더하기 (이름을 온전히 적으면 동명이인을 거름)"),
+     ("author: Craig C. Mello, Julie M. Claycomb", "Add authors to follow (a full first name keeps namesakes out)")),
+    (("주제: piRNA biogenesis and loading", "연구 주제 더하기 (한 줄에 하나)"),
+     ("topic: piRNA biogenesis and loading", "Add a research topic (one per line)")),
+    (("주장: piRNAs recognize targets through imperfect base-pairing", "연구 주장·가설 더하기 (관심사 점수와 AI 평가 기준이 됨)"),
+     ("claim: piRNAs recognize targets through imperfect base-pairing", "Add a claim or hypothesis (used for the interest score "
+                                                                        "and by the AI when it rates papers)")),
+    (("제외: cancer, tumor (예외: germline)", "이 말이 있는 논문 빼기 ((예외: …) 가 같이 있으면 빼지 않음)"),
+     ("exclude: cancer, tumor (unless: germline)", "Leave out papers with these words (but keep them if an (unless: …) word is "
+                                                   "there)")),
+    (("빼기: PIWI, Craig C. Mello", "관심사에서 지우기 ('키워드 빼기:' 처럼 칸을 정해도 됨)"),
+     ("remove: PIWI, Craig C. Mello", "Remove from your interests ('remove keyword:' limits it to one section)")),
+    (("찾기: piRNA, aging", "관심사는 그대로 두고 지금 찾아보기 (쉼표로 나눈 말이 모두 들어간 논문)"),
+     ("find: piRNA, aging", "Search now without changing your interests (papers that contain every term)")),
+    (("찾기: piRNAs silence transposons in aging germlines", "네 낱말 이상이면 문장으로 찾기 (그 문장과 가까운 논문 순)"),
+     ("find: piRNAs silence transposons in aging germlines", "Four words or more search as a sentence (closest papers first)")),
+    (("기간: 90일", "찾아볼 기간 (기본 30일, '2주'·'3개월'·'1년'도 됨, 최대 1년)"),
+     ("period: 90 days", "How far back to search (30 days unless you say so; '2 weeks', '3 months', '1 year' also work; at most "
+                         "1 year)")),
+    (("테마: 미토파지", "관심사를 테마로 나눴으면 고칠 테마"),
+     ("theme: Mitophagy", "Which theme to change, if your interests are divided into themes")),
+    (("관심사", "지금 관심사 보기 (한 줄에 이 낱말만)"),
+     ("interests", "Show my interests (this word alone on a line)")),
+    (("도움말", "이 안내 다시 받기"),
+     ("help", "Send this guide again")),
 ]
 HELP_NOTES = [
-    "여러 개를 적을 때는 '주장:' 다음 줄부터 '- ' 로 시작해 한 줄에 하나씩 적어도 됩니다.",
-    "답장 메일에 써서 보내도 됩니다 (인용된 원래 메일은 읽지 않음). 제목에 '찾기: …' 를 적어도 됩니다.",
-    "고친 관심사는 다음 자동 실행부터 매일·정기 메일에 반영됩니다.",
+    ("여러 개를 적을 때는 '주장:' 다음 줄부터 '- ' 로 시작해 한 줄에 하나씩 적어도 됩니다.",
+     "To add several, you can also write 'claim:' and then one item per line, each starting with '- '."),
+    ("답장 메일에 써서 보내도 됩니다 (인용된 원래 메일은 읽지 않음). 제목에 '찾기: …' 를 적어도 됩니다.",
+     "You can write these in a reply (the quoted mail below it is not read). 'find: …' in the subject works too."),
+    ("고친 관심사는 다음 자동 실행부터 매일·정기 메일에 반영됩니다.",
+     "Changes take effect from the next automatic run, in the daily and the periodic mails."),
 ]
-HELP = "\n".join([HELP_INTRO, ""] + [f"{ex}\n    {what}" for ex, what in HELP_ITEMS] + [""] + HELP_NOTES) + "\n"
+
+
+def help_items() -> list[tuple[str, str]]:
+    return [say(*item) for item in HELP_ITEMS]
+
+
+def help_notes() -> list[str]:
+    return [say(*note) for note in HELP_NOTES]
+
+
+def section_name(section: str) -> str:
+    """칸 이름: 답장과, 관심사 파일에 새로 만드는 '## 제목' 에 쓴다."""
+    return say(*SECTIONS[section])

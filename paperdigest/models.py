@@ -8,6 +8,8 @@ import unicodedata
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from .lang import say
+
 
 @dataclass
 class Author:
@@ -34,7 +36,9 @@ class Impact:
 
     @property
     def label(self) -> str:
-        return f"IF {self.value}" if self.year else f"추정 IF {self.value}"
+        if not self.year:
+            return say(f"추정 IF {self.value}", f"est. IF {self.value}")
+        return say(f"IF {self.value}", "no IF" if self.value.lower() == "none" else f"IF {self.value}")
 
 
 @dataclass
@@ -100,7 +104,7 @@ class Paper:
         if self.pmid:
             out.append(("PubMed", f"https://pubmed.ncbi.nlm.nih.gov/{self.pmid}/"))
         if self.pmcid:
-            out.append(("전문 (PMC)", f"https://pmc.ncbi.nlm.nih.gov/articles/{self.pmcid}/"))
+            out.append((say("전문 (PMC)", "Full text (PMC)"), f"https://pmc.ncbi.nlm.nih.gov/articles/{self.pmcid}/"))
         if self.epmc_url:
             out.append(("Europe PMC", self.epmc_url))
         return out

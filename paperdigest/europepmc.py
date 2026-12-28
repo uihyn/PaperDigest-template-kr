@@ -25,6 +25,7 @@ from typing import Iterable
 
 from . import affiliation
 from .interests import Profile
+from .lang import say
 from .match import AuthorPattern
 from .models import Author, Paper, normalize_title
 
@@ -34,8 +35,8 @@ API = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 IDCONV_API = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
 EFETCH_API = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi"
 BIORXIV_API = "https://api.biorxiv.org"
-TOOL = "paper-digest"           # NCBI 에 알리는 프로그램 이름 (메일 주소는 보내지 않음)
-USER_AGENT = "paper-digest/3.0 (literature alert; python-urllib)"
+TOOL = "PaperDigest"            # NCBI 에 알리는 프로그램 이름 (메일 주소는 보내지 않음)
+USER_AGENT = "PaperDigest/3.0 (literature alert; python-urllib)"
 PAGE_SIZE = 1000
 RXIV_DOI = ("10.1101/", "10.64898/")   # bioRxiv·medRxiv DOI 머리 (2025년부터 10.64898 도 씀)
 SKIP_TYPES = {"published erratum", "erratum", "correction", "corrigendum"}
@@ -79,21 +80,28 @@ def http(url: str, data: dict[str, str] | None = None, timeout: int = 90, tries:
                 return resp.read()
         except urllib.error.HTTPError as e:
             if e.code not in RETRY_CODES:
-                raise SourceError(f"{host} 응답 오류 HTTP {e.code}", status=e.code) from None
+                raise SourceError(say(f"{host} 응답 오류 HTTP {e.code}", f"{host} answered with the error HTTP {e.code}"),
+                                  status=e.code) from None
             if attempt < tries:
                 wait = _wait(attempt, e.headers.get("Retry-After") if e.headers else None)
-                log.info("  %s 응답 오류 HTTP %d, %.0f초 뒤 다시 시도 (%d/%d)", host, e.code, wait, attempt, tries)
+                log.info(say("  %s 응답 오류 HTTP %d, %.0f초 뒤 다시 시도 (%d/%d)",
+                             "  %s answered with the error HTTP %d, trying again in %.0f s (%d/%d)"),
+                         host, e.code, wait, attempt, tries)
                 sleep(wait)
                 continue
-            raise SourceError(f"{host} 응답 오류 HTTP {e.code} ({tries}번 시도)", transient=True, status=e.code) from None
+            raise SourceError(say(f"{host} 응답 오류 HTTP {e.code} ({tries}번 시도)",
+                                  f"{host} answered with the error HTTP {e.code} ({tries} attempts)"),
+                              transient=True, status=e.code) from None
         except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, http_client.HTTPException) as e:
             if attempt < tries:
                 wait = _wait(attempt)
-                log.info("  %s 연결 문제 (%s), %.0f초 뒤 다시 시도 (%d/%d)", host, e, wait, attempt, tries)
+                log.info(say("  %s 연결 문제 (%s), %.0f초 뒤 다시 시도 (%d/%d)",
+                             "  Trouble connecting to %s (%s), trying again in %.0f s (%d/%d)"), host, e, wait, attempt, tries)
                 sleep(wait)
                 continue
-            raise SourceError(f"{host} 에 연결하지 못했습니다 ({tries}번 시도): {e}", transient=True) from None
-    raise SourceError(f"{host} 에 연결하지 못했습니다", transient=True)
+            raise SourceError(say(f"{host} 에 연결하지 못했습니다 ({tries}번 시도): {e}",
+                                  f"Could not connect to {host} ({tries} attempts): {e}"), transient=True) from None
+    raise SourceError(say(f"{host} 에 연결하지 못했습니다", f"Could not connect to {host}"), transient=True)
 
 
 # --------------------------------------------------------------------------- 검색식
@@ -237,7 +245,7 @@ def parse_record(rec: dict, min_year: int = 0) -> Paper | None:
     journal_info = rec.get("journalInfo") or {}
     journal = journal_info.get("journal") or {}
     if preprint:
-        venue = _clean((rec.get("bookOrReportDetails") or {}).get("publisher")) or "프리프린트"
+        venue = _clean((rec.get("bookOrReportDetails") or {}).get("publisher")) or say("프리프린트", "Preprint")
     else:
         venue = _clean(journal.get("medlineAbbreviation") or journal.get("isoabbreviation") or journal.get("title")
                        or rec.get("journalTitle"))
@@ -279,7 +287,7 @@ def _request(query: str, cursor: str, page_size: int = PAGE_SIZE, tries: int = 4
             if attempt == 1:
                 sleep(BACKOFF[0])
                 continue
-    raise SourceError("Europe PMC 응답을 읽지 못했습니다", transient=True)
+    raise SourceError(say("Europe PMC 응답을 읽지 못했습니다", "Could not read the answer from Europe PMC"), transient=True)
 
 
 def search(query: str, limit: int = 5000, tries: int = 4) -> tuple[list[dict], int]:
@@ -353,8 +361,10 @@ def find(profiles: list[Profile], start: dt.date, end: dt.date, preprints: bool 
 
     def one(clauses: list[str], label: str, depth: int) -> None:
         if time.monotonic() > deadline:
-            why = f" (마지막 오류: {last[-1]})" if last else ""
-            raise SourceError(f"Europe PMC 검색이 {budget / 60:.0f}분 넘게 걸려 그만둡니다{why}", transient=True)
+            why = say(f" (마지막 오류: {last[-1]})", f" (last error: {last[-1]})") if last else ""
+            raise SourceError(say(f"Europe PMC 검색이 {budget / 60:.0f}분 넘게 걸려 그만둡니다{why}",
+                                  f"The Europe PMC search took more than {budget / 60:.0f} minutes, so it was stopped{why}"),
+                              transient=True)
         t0 = time.monotonic()
         try:
             records, total = run(window_query(clauses, start, end, preprints))
@@ -362,7 +372,8 @@ def find(profiles: list[Profile], start: dt.date, end: dt.date, preprints: bool 
             last.append(e)
             if not e.transient or len(clauses) < 2 or depth >= MAX_SPLIT:
                 raise
-            log.warning("  Europe PMC 검색 %s: %s → 검색식을 둘로 나눠 다시 찾습니다", label, e)
+            log.warning(say("  Europe PMC 검색 %s: %s → 검색식을 둘로 나눠 다시 찾습니다",
+                            "  Europe PMC search %s: %s → splitting the query in two and trying again"), label, e)
             half = len(clauses) // 2
             one(clauses[:half], label + "-1", depth + 1)
             one(clauses[half:], label + "-2", depth + 1)
@@ -377,7 +388,8 @@ def find(profiles: list[Profile], start: dt.date, end: dt.date, preprints: bool 
             p = parse_record(rec, min_year=min_year)
             if p:
                 papers[p.key] = p
-        log.info("  Europe PMC 검색 %s: %d편 (새로 %d편, %.0f초)", label, total, new, time.monotonic() - t0)
+        log.info(say("  Europe PMC 검색 %s: %d편 (새로 %d편, %.0f초)",
+                     "  Europe PMC search %s: %d papers (%d new, %.0f s)"), label, total, new, time.monotonic() - t0)
 
     for i, clauses in enumerate(groups, 1):
         one(clauses, f"{i}/{len(groups)}", 0)
@@ -441,7 +453,8 @@ def clip(text: str, limit: int = MAX_FULLTEXT) -> str:
     if len(text) <= limit:
         return text
     cut = text[:limit].rsplit("\n", 1)[0]
-    return cut + f"\n\n[전문이 길어 앞 {len(cut):,}자만 담았습니다. 전체 {len(text):,}자]"
+    return cut + say(f"\n\n[전문이 길어 앞 {len(cut):,}자만 담았습니다. 전체 {len(text):,}자]",
+                     f"\n\n[The full text is long, so only the first {len(cut):,} characters are kept, of {len(text):,}]")
 
 
 def find_pmcids(pmids: list[str]) -> dict[str, str]:
@@ -453,7 +466,8 @@ def find_pmcids(pmids: list[str]) -> dict[str, str]:
         try:
             records = _list(json.loads(raw).get("records"))
         except (json.JSONDecodeError, AttributeError):
-            raise SourceError("PMC 번호 응답을 읽지 못했습니다", transient=True) from None
+            raise SourceError(say("PMC 번호 응답을 읽지 못했습니다",
+                                  "Could not read the answer with the PMC numbers"), transient=True) from None
         for r in records:
             if r.get("pmid") and r.get("pmcid") and str(r.get("live", "true")).lower() != "false":   # false: 공개 예정
                 out[str(r["pmid"])] = str(r["pmcid"])
@@ -480,11 +494,11 @@ class FullText:
                 xml_bytes = get()
                 text = jats_text(xml_bytes) if b"<" in xml_bytes[:300] else ""
             except SourceError as e:
-                log.info("  전문 받기 %s (%s): %s", paper.key, name, e)
+                log.info(say("  전문 받기 %s (%s): %s", "  Full text %s (%s): %s"), paper.key, name, e)
                 busy = busy or (str(e) if e.transient else "")
                 continue
             except Exception as e:   # 모양이 다른 응답: 전문이 없는 것으로 본다 (초록으로 요약하면 됨)
-                log.info("  전문 받기 %s (%s): %s", paper.key, name, e)
+                log.info(say("  전문 받기 %s (%s): %s", "  Full text %s (%s): %s"), paper.key, name, e)
                 continue
             if len(text) >= MIN_FULLTEXT:
                 return clip(text)
@@ -526,7 +540,7 @@ class FullText:
         except SourceError as e:
             if self.rested or not e.transient:
                 raise
-            log.info("  %s, %d초 쉬고 다시 시도", e, BIORXIV_REST)
+            log.info(say("  %s, %d초 쉬고 다시 시도", "  %s, waiting %d s before trying again"), e, BIORXIV_REST)
         self.rested = True
         sleep(BIORXIV_REST)
         return http(url, timeout=60, tries=1)
@@ -538,5 +552,5 @@ class FullText:
         try:
             return http(f"{API}/{paper.key.split(':', 1)[1]}/fullTextXML", timeout=30, tries=1)
         except SourceError as e:
-            log.info("  전문 없음 %s: %s", paper.key, e)
+            log.info(say("  전문 없음 %s: %s", "  No full text %s: %s"), paper.key, e)
             return b""

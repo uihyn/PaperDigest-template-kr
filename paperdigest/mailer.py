@@ -11,14 +11,20 @@ from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 
 from .config import Config
+from .lang import many, say
 from .render import Mail
 
 _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
-LOGIN_FAILED = "메일 로그인 실패: SMTP_PASSWORD 가 보내는 계정(SMTP_USER)의 앱 비밀번호인지, 그 계정의 2단계 인증이 켜져 있는지 확인하세요."
 
 
 class MailError(RuntimeError):
     pass
+
+
+def _login_failed() -> MailError:
+    return MailError(say("메일 로그인 실패: SMTP_PASSWORD 가 보내는 계정(SMTP_USER)의 앱 비밀번호인지, 그 계정의 2단계 인증이 켜져 있는지 확인하세요.",
+                         "Mail sign-in failed. Check that SMTP_PASSWORD is an app password of the sending account (SMTP_USER) "
+                         "and that 2-Step Verification is on for that account."))
 
 
 @dataclass
@@ -55,12 +61,15 @@ def secrets_from_env() -> Secrets:
 
 
 def problems(sec: Secrets) -> list[str]:
-    out = [f"GitHub Secrets 에 {name} 이(가) 없습니다." for name in sec.missing()]
+    out = [say(f"GitHub Secrets 에 {name} 이(가) 없습니다.", f"The GitHub secret {name} is missing.") for name in sec.missing()]
     if sec.user and not _EMAIL.match(sec.user):
-        out.append("SMTP_USER 는 보내는 Gmail 주소 전체여야 합니다 (예: name@gmail.com).")
+        out.append(say("SMTP_USER 는 보내는 Gmail 주소 전체여야 합니다 (예: name@gmail.com).",
+                       "SMTP_USER must be the full Gmail address that sends the mail (for example name@gmail.com)."))
     bad = [x for x in sec.to if not _EMAIL.match(x)]
     if bad:
-        out.append(f"DIGEST_TO 에 메일 주소가 아닌 값이 {len(bad)}개 있습니다. 쉼표로 나눠 적어 주세요.")
+        out.append(say(f"DIGEST_TO 에 메일 주소가 아닌 값이 {len(bad)}개 있습니다. 쉼표로 나눠 적어 주세요.",
+                       f"DIGEST_TO holds {many(len(bad), 'value')} that {'is' if len(bad) == 1 else 'are'} not a mail "
+                       "address. Separate addresses with commas."))
     return out
 
 
@@ -87,7 +96,7 @@ def build(mail: Mail, sec: Secrets, cfg: Config) -> EmailMessage:
 
 def send(mail: Mail, sec: Secrets, cfg: Config) -> None:
     if not sec.ready:
-        raise MailError("메일 비밀값이 없습니다: " + ", ".join(sec.missing()))
+        raise MailError(say("메일 비밀값이 없습니다: ", "Mail secrets are missing: ") + ", ".join(sec.missing()))
     msg = build(mail, sec, cfg)
     to = mail.to or sec.to
     try:
@@ -101,9 +110,9 @@ def send(mail: Mail, sec: Secrets, cfg: Config) -> None:
                 s.login(sec.user, sec.password)
                 s.send_message(msg, from_addr=sec.user, to_addrs=to)
     except smtplib.SMTPAuthenticationError:
-        raise MailError(LOGIN_FAILED) from None
+        raise _login_failed() from None
     except (smtplib.SMTPException, OSError) as e:
-        raise MailError(f"메일을 보내지 못했습니다: {e}") from None
+        raise MailError(say(f"메일을 보내지 못했습니다: {e}", f"Could not send the mail: {e}")) from None
 
 
 def check_login(sec: Secrets, cfg: Config) -> None:
@@ -117,7 +126,7 @@ def check_login(sec: Secrets, cfg: Config) -> None:
                 s.starttls(context=ssl.create_default_context())
                 s.login(sec.user, sec.password)
     except smtplib.SMTPAuthenticationError:
-        raise MailError(LOGIN_FAILED) from None
+        raise _login_failed() from None
     except (smtplib.SMTPException, OSError) as e:
-        raise MailError(f"메일 서버에 연결하지 못했습니다: {e}") from None
+        raise MailError(say(f"메일 서버에 연결하지 못했습니다: {e}", f"Could not connect to the mail server: {e}")) from None
 

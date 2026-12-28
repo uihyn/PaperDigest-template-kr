@@ -14,16 +14,30 @@ import datetime as dt
 import re
 from dataclasses import dataclass
 
-from .config import WEEKDAY_NAMES, Config
+from .config import Config
+from .lang import say
 
 KINDS = ("daily", "weekly", "monthly", "quarterly")
-KIND_NAMES = {"daily": "일일", "weekly": "주간", "monthly": "월간", "quarterly": "분기"}
-DAILY_MAIL = "일일 새 논문"          # 메일 이름 (제목 맨 앞): 일일 새 논문 · 주간/월간/분기 주목 논문
+KIND_NAMES = {"daily": ("일일", "Daily"), "weekly": ("주간", "Weekly"), "monthly": ("월간", "Monthly"),
+              "quarterly": ("분기", "Quarterly")}
+TITLES = {"daily": ("오늘", "Today's"), "weekly": ("지난주", "Last week's"), "monthly": ("지난달", "Last month's"),
+          "quarterly": ("지난 분기", "Last quarter's")}
 
 
-def korean_date(d: dt.date, weekday: bool = True) -> str:
-    s = f"{d.month}월 {d.day}일"
-    return f"{s} ({WEEKDAY_NAMES[d.weekday()]})" if weekday else s
+def daily_mail() -> str:
+    """매일 메일의 이름 (제목 맨 앞). 정기 메일은 Period.mail_name."""
+    return say("일일 새 논문", "Daily new papers")
+
+
+def weekday_name(day: int) -> str:
+    """0(월요일)~6 → '월', 'Mon'."""
+    return say("월화수목금토일"[day], ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[day])
+
+
+def show_date(d: dt.date, weekday: bool = True) -> str:
+    """'12월 21일 (월)', 'Mon, Dec 21'. weekday=False 면 요일 없이."""
+    short = say(f"{d.month}월 {d.day}일", f"{d:%b} {d.day}")
+    return say(f"{short} ({weekday_name(d.weekday())})", f"{weekday_name(d.weekday())}, {short}") if weekday else short
 
 
 @dataclass(frozen=True)
@@ -39,42 +53,48 @@ class Period:
 
     @property
     def name(self) -> str:
-        return KIND_NAMES[self.kind]
+        return say(*KIND_NAMES[self.kind])
 
     @property
     def mail_name(self) -> str:
         """메일 이름 (제목 맨 앞): '주간 주목 논문'."""
-        return DAILY_MAIL if self.kind == "daily" else f"{self.name} 주목 논문"
+        return daily_mail() if self.kind == "daily" else say(f"{self.name} 주목 논문", f"{self.name} top papers")
 
     @property
     def title(self) -> str:
-        return {"daily": "오늘", "weekly": "지난주", "monthly": "지난달", "quarterly": "지난 분기"}[self.kind]
+        return say(*TITLES[self.kind])
 
     @property
     def short_label(self) -> str:
         """메일 제목에 쓰는 짧은 기간: '12월 14~20일', '2026년 12월', '2026년 4분기'."""
+        a, b = self.start, self.end
         if self.kind == "daily":
-            return korean_date(self.start, False)
+            return show_date(a, False)
         if self.kind == "weekly":
-            if self.start.month == self.end.month:
-                return f"{self.start.month}월 {self.start.day}~{self.end.day}일"
-            return f"{korean_date(self.start, False)}~{korean_date(self.end, False)}"
+            if a.month == b.month:
+                return say(f"{a.month}월 {a.day}~{b.day}일", f"{a:%b} {a.day}–{b.day}")
+            return say(f"{show_date(a, False)}~{show_date(b, False)}", f"{show_date(a, False)} – {show_date(b, False)}")
         if self.kind == "monthly":
-            return f"{self.start.year}년 {self.start.month}월"
-        return f"{self.start.year}년 {(self.start.month - 1) // 3 + 1}분기"
+            return say(f"{a.year}년 {a.month}월", f"{a:%B} {a.year}")
+        return say(f"{a.year}년 {self.quarter}분기", f"Q{self.quarter} {a.year}")
+
+    @property
+    def quarter(self) -> int:
+        return (self.start.month - 1) // 3 + 1
 
     @property
     def range_label(self) -> str:
+        """메일 안에 쓰는 기간: '12월 14일 ~ 20일', '2026년 4분기 (10~12월)'."""
+        a, b = self.start, self.end
         if self.kind == "daily":
-            return korean_date(self.start)
+            return show_date(a)
+        if self.kind == "weekly" and a.month == b.month:
+            return say(f"{a.month}월 {a.day}일 ~ {b.day}일", self.short_label)
         if self.kind == "weekly":
-            if self.start.month == self.end.month:
-                return f"{self.start.month}월 {self.start.day}일 ~ {self.end.day}일"
-            return f"{korean_date(self.start, False)} ~ {korean_date(self.end, False)}"
+            return say(f"{show_date(a, False)} ~ {show_date(b, False)}", self.short_label)
         if self.kind == "monthly":
-            return f"{self.start.year}년 {self.start.month}월"
-        q = (self.start.month - 1) // 3 + 1
-        return f"{self.start.year}년 {q}분기 ({self.start.month}~{self.end.month}월)"
+            return self.short_label
+        return say(f"{self.short_label} ({a.month}~{b.month}월)", f"{self.short_label} ({a:%b}–{b:%b})")
 
     def contains(self, day: str) -> bool:
         return self.start.isoformat() <= day <= self.end.isoformat()
@@ -124,6 +144,7 @@ def recent(today: dt.date, cfg: Config, back: int = 6, ahead: int = 0) -> list[P
 def parse_id(pid: str) -> Period:
     m = re.fullmatch(r"(daily|weekly|monthly|quarterly)-(\d{4}-\d{2}-\d{2})", pid.strip())
     if not m:
-        raise ValueError(f"'{pid}' 은(는) 메일 이름이 아닙니다 (예: daily-2026-12-16, weekly-2026-12-21).")
+        raise ValueError(say(f"'{pid}' 은(는) 메일 이름이 아닙니다 (예: daily-2026-12-16, weekly-2026-12-21).",
+                             f"'{pid}' is not a mail name (for example: daily-2026-12-16, weekly-2026-12-21)."))
     d = dt.date.fromisoformat(m.group(2))
     return {"daily": daily, "weekly": weekly, "monthly": monthly, "quarterly": quarterly}[m.group(1)](d)

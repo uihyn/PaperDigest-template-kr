@@ -30,6 +30,7 @@ from . import details, europepmc, lookup, mailcmd, render
 from . import interests as interests_mod
 from .edit import Edit, EditError, InterestsDoc
 from .interests import InterestsError, Profile
+from .lang import many, say
 from .mailer import MailError, Secrets, recipients
 from .store import MAIN_BRANCH, StoreError, commit_onto, git_bytes, repo_url
 
@@ -38,7 +39,6 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("paperdigest")
 
-INTERESTS_PATH = "관심사.md"
 AUTHSERV = "mx.google.com"            # Gmail 이 받은 메일에 붙이는 인증 결과의 이름
 FIRST_LOOKBACK_DAYS = 1               # 처음 켤 때 이만큼 전 메일부터 읽는다
 MAX_LOOKBACK_DAYS = 14                # 오래 쉬었어도 이보다 오래된 메일은 읽지 않는다
@@ -84,31 +84,33 @@ class ImapMailbox:
         try:
             self.imap = imaplib.IMAP4_SSL(host, 993, ssl_context=ssl.create_default_context(), timeout=timeout)
         except (OSError, imaplib.IMAP4.error) as e:
-            raise InboxError(f"{host} 에 연결하지 못했습니다: {e}") from None
+            raise InboxError(say(f"{host} 에 연결하지 못했습니다: {e}", f"Could not connect to {host}: {e}")) from None
         try:
             self.imap.login(user, password)
         except (imaplib.IMAP4.error, OSError):
             self.close()
-            raise InboxError("받은편지함 로그인 실패: SMTP_USER·SMTP_PASSWORD(앱 비밀번호)를 확인하세요. "
-                             "메일 보내기와 같은 값을 씁니다.") from None
+            raise InboxError(say("받은편지함 로그인 실패: SMTP_USER·SMTP_PASSWORD(앱 비밀번호)를 확인하세요. "
+                                 "메일 보내기와 같은 값을 씁니다.",
+                                 "Could not sign in to the inbox. Check SMTP_USER and SMTP_PASSWORD (an app password). They "
+                                 "are the same values that send the mail.")) from None
         typ, _ = self.imap.select("INBOX", readonly=True)
         if typ != "OK":
             self.close()
-            raise InboxError("받은편지함(INBOX)을 열지 못했습니다.")
+            raise InboxError(say("받은편지함(INBOX)을 열지 못했습니다.", "Could not open the inbox."))
 
     def since(self, day: dt.date) -> list[tuple[str, int, bytes]]:
         date = f"{day.day:02d}-{_MONTHS[day.month - 1]}-{day.year}"
         try:
             typ, data = self.imap.uid("SEARCH", None, "SINCE", date)
             if typ != "OK":
-                raise InboxError("받은편지함을 찾아보지 못했습니다.")
+                raise InboxError(say("받은편지함을 찾아보지 못했습니다.", "Could not search the inbox."))
             uids = (data[0] or b"").split()[-MAX_HEADERS:]
             out = []
             for i in range(0, len(uids), 50):
                 chunk = b",".join(uids[i:i + 50]).decode()
                 typ, resp = self.imap.uid("FETCH", chunk, "(RFC822.SIZE BODY.PEEK[HEADER])")
                 if typ != "OK":
-                    raise InboxError("메일 머리글을 받지 못했습니다.")
+                    raise InboxError(say("메일 머리글을 받지 못했습니다.", "Could not fetch the mail headers."))
                 for meta, raw in _literals(resp):
                     m_uid = re.search(rb"UID (\d+)", meta)
                     m_size = re.search(rb"RFC822\.SIZE (\d+)", meta)
@@ -116,16 +118,16 @@ class ImapMailbox:
                         out.append((m_uid.group(1).decode(), int(m_size.group(1)) if m_size else 0, raw))
             return out
         except (imaplib.IMAP4.error, OSError) as e:
-            raise InboxError(f"받은편지함을 읽지 못했습니다: {e}") from None
+            raise InboxError(say(f"받은편지함을 읽지 못했습니다: {e}", f"Could not read the inbox: {e}")) from None
 
     def fetch(self, uid: str) -> bytes:
         try:
             typ, resp = self.imap.uid("FETCH", uid, "(BODY.PEEK[])")
         except (imaplib.IMAP4.error, OSError) as e:
-            raise InboxError(f"메일을 받지 못했습니다: {e}") from None
+            raise InboxError(say(f"메일을 받지 못했습니다: {e}", f"Could not fetch a mail: {e}")) from None
         parts = _literals(resp) if typ == "OK" else []
         if not parts:
-            raise InboxError("메일을 받지 못했습니다.")
+            raise InboxError(say("메일을 받지 못했습니다.", "Could not fetch a mail."))
         return parts[0][1]
 
     def close(self) -> None:
@@ -260,7 +262,7 @@ _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 
 def scrub(text: str) -> str:
     """로그·기록에 남길 글에서 메일 주소를 가린다."""
-    return _ADDRESS.sub("(메일 주소)", str(text))
+    return _ADDRESS.sub(say("(메일 주소)", "(mail address)"), str(text))
 
 
 def _sender_key(addr: str) -> str:
@@ -285,14 +287,16 @@ class InterestsFile:
         self.repo = repo
         self.push = push
         self.branch = branch
+        self.path = interests_mod.interests_file()
 
     def _remote(self) -> tuple[str, str]:
         ref = f"refs/remotes/origin/{self.branch}"
         git_bytes(self.repo, "fetch", "-q", "origin", f"+refs/heads/{self.branch}:{ref}")
         base = git_bytes(self.repo, "rev-parse", ref).stdout.decode().strip()
-        proc = git_bytes(self.repo, "show", f"{base}:{INTERESTS_PATH}", check=False)
+        proc = git_bytes(self.repo, "show", f"{base}:{self.path}", check=False)
         if proc.returncode != 0:
-            raise StoreError(f"{self.branch} 갈래에 {INTERESTS_PATH} 이(가) 없습니다.")
+            raise StoreError(say(f"{self.branch} 갈래에 {self.path} 이(가) 없습니다.",
+                                 f"There is no {self.path} on the {self.branch} branch."))
         return base, proc.stdout.decode("utf-8")
 
     def text(self) -> str:
@@ -301,14 +305,14 @@ class InterestsFile:
                 return self._remote()[1]
             except StoreError:
                 pass
-        path = self.repo / INTERESTS_PATH
+        path = self.repo / self.path
         return path.read_text(encoding="utf-8") if path.exists() else ""
 
     def update(self, change: Callable[[str], str], message: Callable[[], str]) -> tuple[str, bool]:
         """change(지금 글) → 새 글. 바뀌었고 읽히면 커밋해 올린다 → (새 글, 올렸는지).
         새 글이 읽히지 않으면 InterestsError (저장하지 않음)."""
         if not self.push:
-            path = self.repo / INTERESTS_PATH
+            path = self.repo / self.path
             old = path.read_text(encoding="utf-8") if path.exists() else ""
             new = change(old)
             if new == old:
@@ -323,14 +327,14 @@ class InterestsFile:
             if new == old:
                 return old, False
             interests_mod.parse(new)
-            commit = commit_onto(self.repo, base, {INTERESTS_PATH: new}, message())
+            commit = commit_onto(self.repo, base, {self.path: new}, message())
             proc = git_bytes(self.repo, "push", "-q", "origin", f"{commit}:refs/heads/{self.branch}", check=False)
             if proc.returncode == 0:
-                (self.repo / INTERESTS_PATH).write_text(new, encoding="utf-8")   # 이번 실행의 나머지도 새 관심사로
+                (self.repo / self.path).write_text(new, encoding="utf-8")   # 이번 실행의 나머지도 새 관심사로
                 return new, True
             last = proc.stderr.decode("utf-8", "replace").strip()
             time.sleep(3 * attempt)    # 그 사이 누가 main 을 고쳤으면 다시 받아서 고친다
-        raise StoreError(f"{INTERESTS_PATH} 을(를) 올리지 못했습니다: {last}")
+        raise StoreError(say(f"{self.path} 을(를) 올리지 못했습니다: {last}", f"Could not upload {self.path}: {last}"))
 
 
 # --------------------------------------------------------------------------- 요청 하나 처리
@@ -352,29 +356,29 @@ class Outcome:
     def kinds(self) -> list[str]:
         out = []
         if self.error:
-            out.append("처리 오류")
+            out.append(say("처리 오류", "error"))
         if self.saved:
-            out.append("관심사 고침")
+            out.append(say("관심사 고침", "interests changed"))
         elif self.edit_error:
-            out.append("관심사 못 고침")
+            out.append(say("관심사 못 고침", "interests not changed (problem)"))
         elif self.edit is not None:
-            out.append("관심사 그대로")
+            out.append(say("관심사 그대로", "interests unchanged"))
         if self.found:
-            out.append(f"찾기 {len(self.found)}")
+            out.append(say(f"찾기 {len(self.found)}", many(len(self.found), "search", "searches")))
         if self.overview is not None:
-            out.append("관심사 보기")
+            out.append(say("관심사 보기", "interests shown"))
         if self.help:
-            out.append("도움말")
+            out.append(say("도움말", "help"))
         return out
 
 
 def _commit_message(edit: Edit) -> str:
     bits = []
     for key, items in edit.added.items():
-        bits.append(f"{mailcmd.SECTION_KO[key]} +{len(items)}")
+        bits.append(f"{mailcmd.section_name(key)} +{len(items)}")
     for key, items in edit.removed.items():
-        bits.append(f"{mailcmd.SECTION_KO[key]} −{len(items)}")
-    return "메일 창구: 관심사 고침" + (f" ({' · '.join(bits)})" if bits else "")
+        bits.append(f"{mailcmd.section_name(key)} −{len(items)}")
+    return say("메일 창구: 관심사 고침", "Mail request: interests changed") + (f" ({' · '.join(bits)})" if bits else "")
 
 
 def pick_profile(profiles: list[Profile], theme: str | None) -> Profile:
@@ -415,10 +419,12 @@ def handle(ctx: "Context", msg: EmailMessage, ifile: InterestsFile, searcher: Ca
         except EditError as e:
             out.edit_error = str(e)
         except InterestsError as e:
-            out.edit_error = f"고친 관심사.md 가 읽히지 않아 저장하지 않았습니다: {e}"
+            out.edit_error = say(f"고친 {ifile.path} 가 읽히지 않아 저장하지 않았습니다: {e}",
+                                 f"The changed {ifile.path} could not be read, so nothing was saved: {e}")
         except StoreError as e:
-            out.edit_error = "관심사.md 를 저장하지 못했습니다. 잠시 뒤 다시 보내 주세요."
-            ctx.errors.append(f"메일 창구: {e}")
+            out.edit_error = say(f"{ifile.path} 를 저장하지 못했습니다. 잠시 뒤 다시 보내 주세요.",
+                                 f"Could not save {ifile.path}. Please send the mail again in a little while.")
+            ctx.errors.append(say(f"메일 창구: {e}", f"Mail requests: {e}"))
     if req.searches:
         profile = pick_profile(ctx.interests.profiles, req.theme)
         for c in req.searches:
@@ -476,9 +482,9 @@ def check(ctx: "Context", mailbox: Callable | None = None, searcher: Callable | 
     try:
         box = (mailbox or open_mailbox)(cfg, sec)
     except InboxError as e:
-        ctx.errors.append(f"메일 창구: {e}")
+        ctx.errors.append(say(f"메일 창구: {e}", f"Mail requests: {e}"))
         return
-    skipped = {"자동·내 메일": 0, "허용 안 된 보낸 사람": 0, "보낸 사람 인증 안 됨": 0, "하루 요청 수 넘음": 0}
+    skipped = {"own": 0, "stranger": 0, "unverified": 0, "limit": 0}
     handled: list[str] = []
     try:
         todo = []
@@ -491,11 +497,11 @@ def check(ctx: "Context", mailbox: Callable | None = None, searcher: Callable | 
             norm = normalize_address(addr)
             reason = ""
             if not norm or norm == own or automatic(head):
-                reason = "자동·내 메일"
+                reason = "own"
             elif norm not in allow:
-                reason = "허용 안 된 보낸 사람"
+                reason = "stranger"
             elif not verified(head, norm):
-                reason = "보낸 사람 인증 안 됨"
+                reason = "unverified"
             if reason:
                 done[key] = today
                 skipped[reason] += 1
@@ -511,7 +517,7 @@ def check(ctx: "Context", mailbox: Callable | None = None, searcher: Callable | 
             skey = _sender_key(norm)
             if day_counts.get(skey, 0) >= PER_SENDER_DAY:
                 done[key] = today
-                skipped["하루 요청 수 넘음"] += 1
+                skipped["limit"] += 1
                 continue
             too_big = size > MAX_BYTES
             msg = head if too_big else email.message_from_bytes(box.fetch(uid), policy=policy.default)
@@ -521,38 +527,42 @@ def check(ctx: "Context", mailbox: Callable | None = None, searcher: Callable | 
             try:
                 out = handle(ctx, msg, ifile, searcher, too_big=too_big)
             except Exception as e:     # 메일 하나의 문제로 나머지 요청과 매일 메일을 막지 않는다
-                log.exception("메일 창구: 요청 처리 오류")
-                ctx.errors.append(scrub(f"메일 창구: 요청 처리 오류: {e}"))
+                log.exception(say("메일 창구: 요청 처리 오류", "Mail requests: error while handling a request"))
+                ctx.errors.append(scrub(say(f"메일 창구: 요청 처리 오류: {e}", f"Mail requests: error while handling a request: {e}")))
                 out = Outcome(mailcmd.Request(), error=scrub(str(e))[:300])
             mail = render.reply(subject, out, ctx.cfg, ctx.now, repo_url())
             mail.to = [addr]
             mail.headers.update(reply_headers(msg))
             try:
                 ctx.sender(mail, sec, cfg)
-                sent = "답장 보냄"
+                sent = say("답장 보냄", "replied")
             except (MailError, ValueError) as e:
-                sent = "답장 못 보냄"
-                ctx.errors.append(scrub(f"메일 창구 답장: {e}"))
-            handled.append(f"{' · '.join(out.kinds) or '빈 요청'} ({sent})")
-            ctx.commit(f"메일 창구: 요청 처리 ({' · '.join(out.kinds) or '빈 요청'})")
+                sent = say("답장 못 보냄", "reply failed")
+                ctx.errors.append(scrub(say(f"메일 창구 답장: {e}", f"Reply to a mail request: {e}")))
+            what = " · ".join(out.kinds) or say("빈 요청", "empty request")
+            handled.append(f"{what} ({sent})")
+            ctx.commit(say(f"메일 창구: 요청 처리 ({what})", f"Mail request handled ({what})"))
         st["checked"] = today
         if left:
-            ctx.note(f"메일 창구: 이번에 다 못 읽은 요청 {left}통은 다음 실행에서 처리합니다")
+            ctx.note(say(f"메일 창구: 이번에 다 못 읽은 요청 {left}통은 다음 실행에서 처리합니다",
+                         f"Mail requests: {many(left, 'request')} left for the next run"))
     except InboxError as e:
-        ctx.errors.append(f"메일 창구: {e}")
+        ctx.errors.append(say(f"메일 창구: {e}", f"Mail requests: {e}"))
     finally:
         box.close()
     cutoff = (ctx.today - dt.timedelta(days=KEEP_DONE_DAYS)).isoformat()
     st["done"] = {k: v for k, v in done.items() if v >= cutoff}
     st["count"] = {d: c for d, c in counts.items() if d >= (ctx.today - dt.timedelta(days=1)).isoformat()}
     for i, line in enumerate(handled, 1):
-        ctx.note(f"메일 창구: 요청 {i} · {line}")
-    skips = [f"{k} {v}통" for k, v in skipped.items() if v]
+        ctx.note(say(f"메일 창구: 요청 {i} · {line}", f"Mail requests: request {i} · {line}"))
+    names = {"own": say("자동·내 메일", "automatic or my own"), "stranger": say("허용 안 된 보낸 사람", "sender not allowed"),
+             "unverified": say("보낸 사람 인증 안 됨", "sender not verified"), "limit": say("하루 요청 수 넘음", "over the daily limit")}
+    skips = [say(f"{names[k]} {v}통", f"{v} {names[k]}") for k, v in skipped.items() if v]
     if skips:
-        ctx.note("메일 창구: 읽지 않고 넘긴 메일 " + " · ".join(skips))
+        ctx.note(say("메일 창구: 읽지 않고 넘긴 메일 ", "Mail requests: skipped without reading: ") + " · ".join(skips))
     if not handled and not skips:
-        log.info("메일 창구: 새 요청 없음")
-    ctx.commit("메일 창구 확인")
+        log.info(say("메일 창구: 새 요청 없음", "Mail requests: nothing new"))
+    ctx.commit(say("메일 창구 확인", "Mail requests checked"))
 
 
 def probe(cfg, sec: Secrets, today: dt.date, mailbox: Callable | None = None) -> str:
@@ -571,5 +581,7 @@ def probe(cfg, sec: Secrets, today: dt.date, mailbox: Callable | None = None) ->
         if norm and norm != own and not automatic(head) and norm in allow and verified(head, norm):
             ok += 1
     who = "INBOX_ALLOW" if os.environ.get("INBOX_ALLOW", "").strip() else "DIGEST_TO"
-    return (f"받은편지함 열림 · 요청을 보낼 수 있는 주소 {len(allow)}개 ({who}) · 최근 이틀 메일 {len(heads)}통 중 "
-            f"요청으로 읽을 메일 {ok}통")
+    return say(f"받은편지함 열림 · 요청을 보낼 수 있는 주소 {len(allow)}개 ({who}) · 최근 이틀 메일 {len(heads)}통 중 "
+               f"요청으로 읽을 메일 {ok}통",
+               f"Inbox opened · {many(len(allow), 'address', 'addresses')} may send requests ({who}) · {ok} of "
+               f"{many(len(heads), 'mail')} from the last two days would be read as a request")

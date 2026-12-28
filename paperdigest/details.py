@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Callable
 
 from . import affiliation, europepmc, impact
 from .europepmc import SourceError
+from .lang import many, say
 from .models import Paper, normalize_title
 
 if TYPE_CHECKING:
@@ -42,7 +43,7 @@ def fill_affiliations(papers: list[Paper], stop: Stop = lambda: False) -> list[P
         try:
             records, _ = europepmc.search(f"SRC:MED AND ({ids})", limit=len(part), tries=2)
         except SourceError as e:
-            log.info("  저자 소속 (Europe PMC): %s", e)
+            log.info(say("  저자 소속 (Europe PMC): %s", "  Author affiliations (Europe PMC): %s"), e)
             unasked |= {p.key for p in part}
             continue
         now = {q.key: q for q in map(europepmc.parse_record, records) if q}
@@ -65,7 +66,7 @@ def fill_affiliations(papers: list[Paper], stop: Stop = lambda: False) -> list[P
                 europepmc.sleep(CROSSREF_REST)
         except SourceError as e:
             if e.status != 404:
-                log.info("  저자 소속 %s (Crossref): %s", p.key, e)
+                log.info(say("  저자 소속 %s (Crossref): %s", "  Author affiliations %s (Crossref): %s"), p.key, e)
                 failures += 1
                 continue
         answered.append(p)
@@ -77,7 +78,7 @@ def _ask_crossref(paper: Paper) -> None:
     try:
         listed = [a for a in json.loads(raw)["message"].get("author") or [] if isinstance(a, dict)]
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise SourceError("Crossref 응답을 읽지 못했습니다", transient=True) from None
+        raise SourceError(say("Crossref 응답을 읽지 못했습니다", "Could not read the Crossref reply"), transient=True) from None
     same_length = len(listed) == len(paper.authors)
     left = list(listed)
     affiliations: list[str] = []
@@ -114,8 +115,10 @@ def prepare(ctx: "Context", budget: float) -> None:
     ctx.store.state["no_affiliation"] = asked
     estimated = ctx.journals.estimate(papers, ctx.approximate, stop)
     if filled or estimated:
-        ctx.note(f"저자 소속·학술지 IF: 소속 {len(filled)}편 · IF 추정치 {estimated}종 찾음")
-    ctx.commit("저자 소속·학술지 IF 찾아 둠")
+        ctx.note(say(f"저자 소속·학술지 IF: 소속 {len(filled)}편 · IF 추정치 {estimated}종 찾음",
+                     f"Affiliations and journal IF: found affiliations for {many(len(filled), 'paper')}, "
+                     f"IF estimates for {many(estimated, 'journal')}"))
+    ctx.commit(say("저자 소속·학술지 IF 찾아 둠", "Affiliations and journal IF looked up"))
 
 
 def complete(papers: list[Paper], journals: impact.Journals, seconds: float, cards: int | None = None,
@@ -130,5 +133,5 @@ def complete(papers: list[Paper], journals: impact.Journals, seconds: float, car
         affiliations(papers[:cards], stop)
         journals.estimate(papers, approximate, stop)
     except Exception:            # 덧붙이는 정보 때문에 답장·시험 메일이 막히지 않게
-        log.exception("저자 소속·학술지 IF 오류")
+        log.exception(say("저자 소속·학술지 IF 오류", "Error while looking up affiliations and journal IF"))
     journals.label(papers)

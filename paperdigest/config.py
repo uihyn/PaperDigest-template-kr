@@ -1,4 +1,4 @@
-"""config.toml 읽기: 메일 시각, 정기 메일 편수 같은 설정. 빠진 값은 기본값을 쓴다."""
+"""config.toml 읽기: 말(한국어·영어), 메일 시각, 정기 메일 편수 같은 설정. 빠진 값은 기본값을 쓴다."""
 
 from __future__ import annotations
 
@@ -8,6 +8,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import lang
+from .lang import say
+
+WORKFLOW = "paper-digest.yml"       # .github/workflows/ 의 자동 실행 파일
 WEEKDAYS = {
     "월": 0, "월요일": 0, "mon": 0, "monday": 0,
     "화": 1, "화요일": 1, "tue": 1, "tuesday": 1,
@@ -17,7 +21,6 @@ WEEKDAYS = {
     "토": 5, "토요일": 5, "sat": 5, "saturday": 5,
     "일": 6, "일요일": 6, "sun": 6, "sunday": 6,
 }
-WEEKDAY_NAMES = "월화수목금토일"
 
 
 class ConfigError(ValueError):
@@ -32,11 +35,12 @@ class PeriodConfig:
 
     @property
     def count_label(self) -> str:
+        """'2~5편'. 영어로는 수만 ('2–5'), 세는 말은 문장에 맞게 붙인다."""
         if not self.min_papers:
-            return f"최대 {self.max_papers}편"
+            return say(f"최대 {self.max_papers}편", f"up to {self.max_papers}")
         if self.min_papers == self.max_papers:
-            return f"{self.max_papers}편"
-        return f"{self.min_papers}~{self.max_papers}편"
+            return say(f"{self.max_papers}편", f"{self.max_papers}")
+        return say(f"{self.min_papers}~{self.max_papers}편", f"{self.min_papers}–{self.max_papers}")
 
 
 @dataclass
@@ -58,7 +62,7 @@ class Config:
     review_full_text: int = 10
     first_run_days: int = 7
     include_preprints: bool = True
-    sender_name: str = "논문 알리미"
+    sender_name: str = field(default_factory=lambda: say("논문 알리미", "PaperDigest"))
     smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 465
     inbox_enabled: bool = True             # 메일 창구: 보내는 계정 받은편지함의 요청 메일 읽기
@@ -73,7 +77,8 @@ class Config:
         except Exception:
             if self.timezone == "Asia/Seoul":
                 return dt.timezone(dt.timedelta(hours=9), "KST")
-            raise ConfigError(f"timezone '{self.timezone}' 을(를) 알 수 없습니다 (예: Asia/Seoul).") from None
+            raise ConfigError(say(f"timezone '{self.timezone}' 을(를) 알 수 없습니다 (예: Asia/Seoul).",
+                                  f"Unknown timezone '{self.timezone}' (use a name such as America/New_York).")) from None
 
     def period(self, kind: str) -> PeriodConfig:
         if kind == "daily":     # 최소 편수 없음: 요약할 만한 논문이 없으면 요약도 없다
@@ -92,7 +97,8 @@ class Config:
 def _time(value, name: str) -> dt.time:
     m = re.fullmatch(r"\s*(\d{1,2})[:시]\s*(\d{2})\s*분?\s*", str(value))
     if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
-        raise ConfigError(f"{name} 은(는) \"07:00\" 처럼 24시간 형식으로 적어 주세요 (지금: {value!r}).")
+        raise ConfigError(say(f"{name} 은(는) \"07:00\" 처럼 24시간 형식으로 적어 주세요 (지금: {value!r}).",
+                              f"{name} must be a 24-hour time like \"07:00\" (now: {value!r})."))
     return dt.time(int(m.group(1)), int(m.group(2)))
 
 
@@ -100,34 +106,65 @@ def _papers(value, name: str) -> tuple[int, int]:
     s = str(value).strip()
     m = re.fullmatch(r"(\d{1,2})\s*(?:[-~]\s*(\d{1,2}))?\s*편?", s)
     if not m:
-        raise ConfigError(f"{name}.papers 는 \"2-5\" 또는 10 처럼 적어 주세요 (지금: {value!r}).")
+        raise ConfigError(say(f"{name}.papers 는 \"2-5\" 또는 10 처럼 적어 주세요 (지금: {value!r}).",
+                              f"{name}.papers must look like \"2-5\" or 10 (now: {value!r})."))
     lo = int(m.group(1))
     hi = int(m.group(2) or lo)
     if not 1 <= lo <= hi <= 30:
-        raise ConfigError(f"{name}.papers 는 1~30 사이, 작은 수-큰 수 순서로 적어 주세요 (지금: {value!r}).")
+        raise ConfigError(say(f"{name}.papers 는 1~30 사이, 작은 수-큰 수 순서로 적어 주세요 (지금: {value!r}).",
+                              f"{name}.papers must be between 1 and 30, smaller number first (now: {value!r})."))
     return lo, hi
 
 
 def _bool(value, name: str) -> bool:
     if isinstance(value, bool):
         return value
-    raise ConfigError(f"{name} 은(는) true 또는 false 로 적어 주세요 (따옴표 없이, 지금: {value!r}).")
+    raise ConfigError(say(f"{name} 은(는) true 또는 false 로 적어 주세요 (따옴표 없이, 지금: {value!r}).",
+                          f"{name} must be true or false, without quotes (now: {value!r})."))
 
 
 def _int(value, name: str, lo: int, hi: int) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
-        raise ConfigError(f"{name} 은(는) {lo}~{hi} 사이의 수로 적어 주세요 (지금: {value!r}).")
+        raise ConfigError(say(f"{name} 은(는) {lo}~{hi} 사이의 수로 적어 주세요 (지금: {value!r}).",
+                              f"{name} must be a number from {lo} to {hi} (now: {value!r})."))
     return int(value)
 
 
-def parse(text: str) -> Config:
+def _use_language(text: str) -> str:
+    """language 만 먼저 찾아 읽어 내보낼 글의 말을 정한다 (다른 줄이 잘못 적혀 있어도 그 오류를 알맞은 말로 알리게).
+    → 적힌 말 (없으면 한국어)."""
+    m = re.search(r"""(?m)^\s*language\s*=\s*["']?([^"'#\s]+)""", text)
+    named = m.group(1).lower() if m else "ko"
+    lang.use(named if named in lang.LANGUAGES else "ko")
+    return named
+
+
+def set_language(path: Path) -> None:
+    """설정을 다 읽기 전에 내보낼 글의 말부터 정한다. 잘못 적은 것은 나중에 load 가 알린다."""
+    _use_language(path.read_text(encoding="utf-8") if path.exists() else "")
+
+
+def workflow_timezone(workflow: Path | None) -> str:
+    """자동 실행 파일의 'timezone: …' 줄 (없으면 ""). 시간대를 그곳 한 군데에만 적어도 되게 (영어판의 기본)."""
+    if workflow is None or not workflow.exists():
+        return ""
+    m = re.search(r"""(?m)^\s*timezone:\s*["']?([\w/+-]+)""", workflow.read_text(encoding="utf-8"))
+    return m.group(1) if m else ""
+
+
+def parse(text: str, workflow: Path | None = None) -> Config:
+    """설정 글 → Config. 이때부터 프로그램이 내보내는 글의 말도 정해진다 (lang.use)."""
+    named = _use_language(text)
+    if named not in lang.LANGUAGES:
+        raise ConfigError(f'language 는 "ko" 또는 "en" 으로 적어 주세요. Write language = "ko" or "en" (now: {named!r}).')
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        raise ConfigError(f"config.toml 형식 오류: {e}. 따옴표·= 기호를 확인하세요.") from None
+        raise ConfigError(say(f"config.toml 형식 오류: {e}. 따옴표·= 기호를 확인하세요.",
+                              f"config.toml is not valid: {e}. Check the quotes and = signs.")) from None
     cfg = Config()
-    if "timezone" in raw:
-        cfg.timezone = str(raw["timezone"])
+    if zone := str(raw.get("timezone") or "") or workflow_timezone(workflow):
+        cfg.timezone = zone
         _ = cfg.tz  # 알 수 없는 시간대면 여기서 ConfigError
     if "send_time" in raw:
         cfg.send_time = _time(raw["send_time"], "send_time")
@@ -154,7 +191,8 @@ def parse(text: str) -> Config:
         if kind == "weekly" and "weekday" in sec:
             w = str(sec["weekday"]).strip().lower()
             if w not in WEEKDAYS:
-                raise ConfigError(f"weekly.weekday 는 \"월\" ~ \"일\" 가운데 하나로 적어 주세요 (지금: {sec['weekday']!r}).")
+                raise ConfigError(say(f"weekly.weekday 는 \"월\" ~ \"일\" 가운데 하나로 적어 주세요 (지금: {sec['weekday']!r}).",
+                                      f"weekly.weekday must be one of \"Mon\" to \"Sun\" (now: {sec['weekday']!r})."))
             cfg.weekly_day = WEEKDAYS[w]
 
     review = raw.get("review", {})
@@ -190,11 +228,20 @@ def parse(text: str) -> Config:
         cfg.imap_host = str(inbox["imap_host"])
 
     if cfg.wait_until <= cfg.send_time:
-        raise ConfigError("review.wait_until 은 send_time 보다 늦어야 합니다.")
+        raise ConfigError(say("review.wait_until 은 send_time 보다 늦어야 합니다.", "review.wait_until must be later than send_time."))
     return cfg
 
 
+def workflow_file(repo: Path) -> Path:
+    return repo / ".github/workflows" / WORKFLOW
+
+
+def cron_zone(repo: Path) -> dt.tzinfo:
+    """자동 실행 파일의 cron 을 적은 시간대: 그 파일의 timezone 줄, 없으면 세계 표준시."""
+    named = workflow_timezone(workflow_file(repo))
+    return Config(timezone=named).tz if named else dt.timezone.utc
+
+
 def load(path: Path) -> Config:
-    if not path.exists():
-        return Config()
-    return parse(path.read_text(encoding="utf-8"))
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    return parse(text, workflow_file(path.parent))
