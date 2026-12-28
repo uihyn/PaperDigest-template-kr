@@ -3,7 +3,7 @@
 내 관심 분야의 **새 논문을 찾아 매일 아침 7시에 메일로** 보내 줍니다. Claude 구독이 있으면 내 연구 기준으로 점수를 매기고 한국어로 요약해 줍니다.
 
 > [!IMPORTANT]
-> **처음이면 이 글만 위에서부터 따라 하세요.** 위에 있는 파일 목록은 열어 보지 않아도 됩니다.
+> **처음이면 이 글만 위에서부터 따라 하세요.** GitHub 를 몰라도 됩니다. 위에 있는 파일 목록은 열어 보지 않아도 됩니다.
 > 질문이 나오면 내게 맞는 답(👉)을 눌러 펼치고, 거기 적힌 칸만 하면 됩니다. 이미 쓰고 있다면 [사용법](docs/사용법.md)으로 가세요.
 
 <details><summary>어떤 메일이 오는지 먼저 보기</summary>
@@ -26,14 +26,31 @@ PubMed 의 학술지 논문과 bioRxiv 같은 프리프린트에서, 내가 적�
 | 단계 | 하는 일 | 시간 |
 |---|---|---|
 | 1 | [GitHub 계정이 있나요?](#1단계-github-계정이-있나요) | 1~5분 |
-| 2 | [내 저장소가 있나요?](#2단계-내-저장소가-있나요) | 2분 |
+| 2 | [내 저장소가 있나요?](#2단계-내-저장소가-있나요) | 3분 |
 | 3 | [어떤 논문을 찾을까요?](#3단계-어떤-논문을-찾을까요) | 10분 |
 | 4 | [어느 Gmail 로 보낼까요?](#4단계-어느-gmail-로-보낼까요) | 5~10분 |
 | 5 | [어디로 받을까요?](#5단계-어디로-받을까요) | 5분 |
 | 6 | [잘 되는지 볼까요?](#6단계-잘-되는지-볼까요) | 10분 |
 | 7 | [Claude 요약도 받을까요?](#7단계-claude-요약도-받을까요-선택) (선택) | 10분 |
 
-설치할 것은 없고 모두 웹 브라우저에서 합니다. 링크는 **Ctrl**(맥은 **⌘**)을 누른 채 누르면 새 탭에서 열려, 이 안내를 계속 볼 수 있습니다.
+시작하기 전에 세 가지만 보세요.
+
+- 설치할 것은 없습니다. 웹 브라우저에서 하고, 휴대폰보다 **컴퓨터**가 편합니다.
+- GitHub 화면은 영어입니다. 브라우저의 **자동 번역은 꺼 두세요.** 켜면 버튼 이름이 이 안내와 달라집니다.
+- 링크는 **Ctrl**(맥은 **⌘**)을 누른 채 누르면 새 탭에서 열려, 이 안내를 계속 볼 수 있습니다.
+
+<details><summary>GitHub 가 처음이면: 화면에 나오는 말 먼저 보기</summary>
+
+| 화면에 나오는 말 | 뜻 | 쓰는 곳 |
+|---|---|---|
+| **Repository** (저장소) | 프로그램과 내 설정이 담긴 폴더. 주소는 `github.com/주인/이름` | 2단계 |
+| **Use this template** | 남이 만들어 둔 저장소를 본떠 내 저장소를 만드는 버튼 | 2단계 |
+| **Commit changes** | 고친 파일 저장하기 | 3단계 |
+| **Secrets** (비밀값) | 메일 주소와 비밀번호를 넣는 잠긴 칸 | 5단계 |
+| **Actions**, **Run workflow** | 프로그램이 실행되는 화면과, 지금 바로 실행하는 버튼 | 6단계 |
+| **Fork**, **Clone**, **Pull request** | 이 안내에서는 쓰지 않습니다 | |
+
+</details>
 
 ## 1단계. GitHub 계정이 있나요?
 
@@ -56,13 +73,28 @@ GitHub 는 이 프로그램을 보관하고 매일 대신 실행해 주는 곳�
 
 ## 2단계. 내 저장소가 있나요?
 
-저장소(repository)는 프로그램과 내 설정을 담는 폴더입니다. 브라우저의 **주소창**을 보세요.
+저장소(repository)는 프로그램과 내 설정을 담는 폴더입니다. GitHub 의 **Use this template**(본떠 만들기) 기능으로, 이 안내가 든 공유용 저장소와 똑같은 것을 **내 계정에 하나 만들어** 씁니다.
+
+<details><summary>Use this template 이 뭔가요?</summary>
+
+- 남이 만들어 둔 저장소의 파일을 그대로 담아 **새 저장소**를 만들어 주는 GitHub 의 기능입니다. 무료입니다.
+- 만든 뒤에는 서로 이어져 있지 않습니다. 내가 무엇을 고치거나 지워도 남에게 영향이 없고, 공유용 저장소가 바뀌어도 내 것은 그대로입니다.
+- 비슷해 보이는 **Fork** 는 누르지 마세요. 원본에 딸린 사본이라 공개 범위를 따로 바꿀 수 없고, 비공개 저장소의 사본은 초대가 끝나면 지워집니다.
+
+</details>
+
+지금 어느 저장소에 있는지 브라우저의 **주소창**을 보세요.
 
 <details><summary>👉 <b>아직 없어요</b> (주소가 <code>github.com/uihyn/paper-digest-template</code>)</summary>
 
-- [ ] [내 저장소 만들기](https://github.com/new?template_owner=uihyn&template_name=paper-digest-template&owner=%40me&name=paper-digest&visibility=private)를 엽니다.
-- [ ] 템플릿이 `uihyn/paper-digest-template`, 공개 범위가 **Private** 인지 보고 맨 아래 초록 버튼(**Create repository**)을 누릅니다.
-- [ ] 몇 초 뒤 내 저장소가 열리면 즐겨찾기에 넣습니다. 첫 화면에 이 안내가 똑같이 있습니다.
+- [ ] [내 저장소 만들기](https://github.com/new?template_owner=uihyn&template_name=paper-digest-template&owner=%40me&name=paper-digest&visibility=private)를 엽니다. 아래 그림의 ①②를 대신 누르고 ③④까지 채워 주는 링크입니다.
+- [ ] ③ 이름이 `paper-digest`, ④ 공개 범위가 **Private**(나만 보기)인지 보고, ⑤ 맨 아래 초록 버튼(**Create repository**)을 누릅니다.
+- [ ] 몇 초 뒤 주소가 `github.com/내아이디/paper-digest` 로 바뀌면 내 저장소입니다. 즐겨찾기에 넣습니다.
+- [ ] 화면을 아래로 내리면 이 안내가 똑같이 있습니다. **거기서** 3단계부터 이어서 합니다.
+
+<img src="docs/그림/본떠-만들기.svg" width="480" alt="공유용 저장소에서 ① 초록 버튼 Use this template ② Create a new repository 를 누르고, 다음 화면에서 ③ Repository name 이 paper-digest ④ Choose visibility 가 Private 인지 본 뒤 ⑤ Create repository 를 누르면, 내아이디/paper-digest 저장소가 생깁니다">
+
+*간단히 그린 그림이라 실제 화면과 조금 다를 수 있습니다.*
 
 </details>
 
@@ -77,7 +109,8 @@ GitHub 는 이 프로그램을 보관하고 매일 대신 실행해 주는 곳�
 <details><summary>막히면</summary>
 
 - 템플릿 칸이 비어 있거나 404 가 나오면 공유용 저장소를 볼 권한이 없는 것입니다. 이 안내를 알려 준 사람에게 초대를 부탁하고, 초대 메일의 **View invitation**, **Accept invitation** 을 차례로 누른 뒤 다시 합니다.
-- 링크로 안 되면 [공유용 저장소](https://github.com/uihyn/paper-digest-template) 오른쪽 위의 **Use this template → Create a new repository** 를 누릅니다. 이름에 `paper-digest` 를 적고 **Private** 를 고릅니다.
+- 링크로 안 되면 [공유용 저장소](https://github.com/uihyn/paper-digest-template)를 열고 파일 목록 위쪽에서 그림의 ①②를 누릅니다. 이때는 ③ 이름에 `paper-digest` 를 적고 ④ **Private** 를 직접 고릅니다.
+- 이름이 이미 있다고(**already exists**) 나오거나 창을 닫아 버렸으면, 주소창에 `github.com/내아이디/paper-digest` 를 넣어 엽니다. 이미 만들어져 있습니다.
 - 5단계에서 비밀값을 넣기 전까지 프로그램은 쉬고 있으니, 여기서 멈췄다가 나중에 이어서 해도 됩니다.
 
 </details>
@@ -167,6 +200,12 @@ GitHub 는 이 프로그램을 보관하고 매일 대신 실행해 주는 곳�
 
 </details>
 
+<details><summary>저장하는 곳을 그림으로 보기</summary>
+
+<img src="docs/그림/저장하기.svg" width="480" alt="① 글을 고치거나 새로 붙여 넣고 ② 오른쪽 위 Commit changes... 를 누른 뒤 ③ 이어서 뜨는 창에서 Commit changes 를 누릅니다">
+
+</details>
+
 ✅ [`관심사.md`](관심사.md) 에 내 연구가 보이면 다음 단계로 갑니다. 나중에 언제든 고칠 수 있습니다.
 
 <details><summary>막히면</summary>
@@ -229,6 +268,12 @@ GitHub 는 이 프로그램을 보관하고 매일 대신 실행해 주는 곳�
 - [ ] [새 비밀값 열기](../../settings/secrets/actions/new): **Name** 에 `SMTP_USER`, **Secret** 에 4단계에서 고른 **보내는 Gmail 주소**를 넣고 **Add secret** 을 누릅니다.
 - [ ] [새 비밀값 열기](../../settings/secrets/actions/new): **Name** 에 `SMTP_PASSWORD`, **Secret** 에 4단계의 **16자리 앱 비밀번호**를 넣고 **Add secret** 을 누릅니다.
 
+<details><summary>넣는 곳을 그림으로 보기</summary>
+
+<img src="docs/그림/비밀값-넣기.svg" width="480" alt="① Name 에 DIGEST_TO 같은 이름 ② Secret 에 값을 넣고 ③ Add secret 을 누릅니다. DIGEST_TO, SMTP_USER, SMTP_PASSWORD 로 세 번 되풀이합니다">
+
+</details>
+
 ✅ 목록에 `DIGEST_TO`, `SMTP_PASSWORD`, `SMTP_USER` 세 개가 보이면 다음 단계로 갑니다.
 
 > [!WARNING]
@@ -250,7 +295,13 @@ GitHub 는 이 프로그램을 보관하고 매일 대신 실행해 주는 곳�
 - [ ] 잠시 뒤 목록 맨 위에 생긴 **논문 메일**을 누르고, 초록 체크가 될 때까지 기다립니다 (3~5분).
 - [ ] 화면 아래쪽 결과에서 비밀값 세 개가 모두 `있음` 인지 봅니다.
 
-그 아래에 지난 7일 논문 목록이 있습니다. **내 관심사와 맞나요?**
+<details><summary>누르는 곳을 그림으로 보기</summary>
+
+<img src="docs/그림/실행하기.svg" width="480" alt="① 오른쪽 Run workflow 를 누르고 ② 할 일을 고른 뒤 ③ 초록 Run workflow 를 누르면, 잠시 뒤 ④ 목록에 논문 메일 줄이 새로 생깁니다">
+
+</details>
+
+결과의 비밀값 아래에는 지난 7일 논문 목록이 있습니다. **내 관심사와 맞나요?**
 
 <details><summary>👉 <b>맞아요</b></summary>
 
