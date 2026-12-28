@@ -11,13 +11,13 @@
  * 하는 일은 '깨우기'뿐입니다. 메일 내용은 읽지 않고 GitHub 에 보내지도 않습니다 (메일은 Actions 가 직접 읽음).
  *
  * 설정 (docs/사용법.md 의 '초인종 달기' 참고)
- *   1. 아래 REPO 를 내 저장소로 바꿉니다 (예: 'my-id/paper-digest').
+ *   1. 아래 REPO 를 내 저장소로 바꿉니다 (예: 'my-id/PaperDigest').
  *   2. 왼쪽 톱니바퀴(프로젝트 설정) → 스크립트 속성 → 속성 GITHUB_TOKEN, 값에 토큰을 넣습니다.
  *   3. 위쪽에서 함수 setup 을 고르고 '실행'을 눌러 권한을 허용합니다 (그 뒤 5분마다 ring, 매일 아침 morning 이 저절로 돕니다).
  *   전에 단 초인종을 이 글로 바꿨으면 setup 을 한 번 더 실행해야 아침 알람이 생깁니다.
  */
 
-const REPO = 'OWNER/paper-digest';        // ← 내 저장소 (GitHub 아이디/저장소 이름)
+const REPO = 'OWNER/PaperDigest';         // ← 내 저장소 (GitHub 아이디/저장소 이름)
 const WORKFLOW = 'paper-digest.yml';
 const SEARCH = 'in:inbox newer_than:1d';  // 최근 하루 받은편지함. 다른 메일도 오는 계정이면 'in:inbox newer_than:1d from:내평소주소'
 const TIMEZONE = 'Asia/Seoul';            // config.toml 의 timezone 과 같게
