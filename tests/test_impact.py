@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from paperdigest import europepmc, impact
+from paperdigest import config, europepmc, impact, lang
 from paperdigest.europepmc import SourceError
 from paperdigest.models import Impact, Paper
 
@@ -42,7 +42,9 @@ class TableTest(unittest.TestCase):
 
     def test_repo_table(self):
         """저장소의 표가 모두 읽히고 값이 IF 다운지 (오타 막기)."""
-        text = (ROOT / impact.TABLE_FILE).read_text(encoding="utf-8")
+        self.addCleanup(lang.use, lang.current())
+        config.set_language(ROOT / "config.toml")
+        text = (ROOT / impact.table_file()).read_text(encoding="utf-8")
         table = impact.read_table(text)
         rows = [line for line in text[text.index("\n## "):].splitlines() if line.startswith("- ")]
         self.assertEqual(len(table), len(rows))                          # 못 읽은 줄도, 두 번 적은 학술지도 없음
@@ -54,21 +56,23 @@ class TableTest(unittest.TestCase):
         blank = (ROOT / "tests/fixtures/학술지-IF-빈칸.md").read_text(encoding="utf-8")
         self.assertEqual(impact.read_table(blank), {})
         repo = Path(tempfile.mkdtemp(prefix="pd-if-"))
-        (repo / impact.TABLE_FILE).write_text(blank, encoding="utf-8")
+        (repo / impact.table_file()).write_text(blank, encoding="utf-8")
         journals = impact.Journals(repo, {}, dt.date(2030, 7, 1))
         self.assertFalse(impact.outdated(journals.year, dt.date(2030, 7, 1)))
 
     def test_outdated(self):
         self.assertFalse(impact.outdated(2025, dt.date(2026, 12, 26)))
-        self.assertFalse(impact.outdated(2025, dt.date(2027, 6, 30)))
-        self.assertTrue(impact.outdated(2025, dt.date(2027, 7, 1)))        # 2026년 IF 가 나왔을 때
-        self.assertFalse(impact.outdated(0, dt.date(2027, 7, 1)))          # 표를 비워 둔 사람에게는 알리지 않음
+        self.assertFalse(impact.outdated(2025, dt.date(2027, 7, 14)))      # 7월 1일 예약 작업이 고칠 틈을 준다
+        self.assertTrue(impact.outdated(2025, dt.date(2027, 7, 15)))       # 2026년 IF 가 나왔는데 아직 그대로
+        self.assertTrue(impact.outdated(2025, dt.date(2028, 1, 1)))        # 해가 바뀌어도 고칠 때까지 알림
+        self.assertFalse(impact.outdated(2026, dt.date(2028, 7, 14)))
+        self.assertFalse(impact.outdated(0, dt.date(2027, 7, 15)))         # 표를 비워 둔 사람에게는 알리지 않음
 
 
 class JournalsTest(unittest.TestCase):
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp(prefix="pd-if-"))
-        (self.repo / impact.TABLE_FILE).write_text(TABLE, encoding="utf-8")
+        (self.repo / impact.table_file()).write_text(TABLE, encoding="utf-8")
         self.asked: list[str] = []
         self.scores = {"1111-1111": 3.74}
 
@@ -110,7 +114,7 @@ class JournalsTest(unittest.TestCase):
         self.assertEqual(j.estimate([article("A")], self.ask, stop=lambda: True), 0)
 
     def test_no_table(self):
-        (self.repo / impact.TABLE_FILE).unlink()
+        (self.repo / impact.table_file()).unlink()
         j = self.journals()
         self.assertEqual((j.year, j.impact(article("Genes Dev"))), (0, None))
 

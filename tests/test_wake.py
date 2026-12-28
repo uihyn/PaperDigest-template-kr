@@ -101,10 +101,10 @@ class WakeTest(unittest.TestCase):
         self.assertTrue(wake.collecting(Store(open_data(self.t.repo), NOW.date()), self.cfg, NOW))
 
     def test_slug(self):
-        for url in ("https://github.com/lab/paper-digest.git", "git@github.com:lab/paper-digest.git",
-                    "http://local_proxy@127.0.0.1:41000/git/lab/paper-digest", "https://github.com/lab/paper-digest/"):
+        for url in ("https://github.com/lab/PaperDigest.git", "git@github.com:lab/PaperDigest.git",
+                    "http://local_proxy@127.0.0.1:41000/git/lab/PaperDigest", "https://github.com/lab/PaperDigest/"):
             with mock.patch.object(wake, "git", return_value=mock.Mock(stdout=url + "\n")):
-                self.assertEqual(wake.slug(self.t.repo), "lab/paper-digest")
+                self.assertEqual(wake.slug(self.t.repo), "lab/PaperDigest")
 
 
 if __name__ == "__main__":

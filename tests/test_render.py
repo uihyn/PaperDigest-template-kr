@@ -82,8 +82,8 @@ class ImpactTest(unittest.TestCase):
         self.assertIn("2025년 공식 값 (Journal Impact Factor). '추정 IF'는", self.note(official, guess))
         self.assertTrue(self.note(guess).startswith("IF · '추정 IF'는"))
         self.assertNotIn("새 IF 가 나왔으니", self.note(official))
-        self.assertIn("새 IF 가 나왔으니 AI 에게 '학술지-IF.md 를 올해 IF 로 고쳐 줘'", self.note(official, day=dt.date(2027, 7, 1)))
-        self.assertNotIn("새 IF 가 나왔으니", self.note(guess, day=dt.date(2027, 7, 1)))
+        self.assertIn("새 IF 가 나왔으니 AI 에게 '학술지-IF.md 를 올해 IF 로 고쳐 줘'", self.note(official, day=dt.date(2027, 7, 15)))
+        self.assertNotIn("새 IF 가 나왔으니", self.note(guess, day=dt.date(2027, 7, 15)))
 
 
 class MailTest(unittest.TestCase):

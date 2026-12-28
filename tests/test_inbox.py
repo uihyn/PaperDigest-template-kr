@@ -74,7 +74,7 @@ class InboxRunTest(unittest.TestCase):
         self.assertIn("- Alla Grishok\n", text)
         log = subprocess.run(["git", "log", "-1", "--format=%an|%s", "main"], cwd=self.t.origin, capture_output=True,
                              text=True).stdout.strip()
-        self.assertEqual(log, "paper-digest|메일 창구: 관심사 고침 (키워드 +1 · 주목 저자 +1)")
+        self.assertEqual(log, "PaperDigest|메일 창구: 관심사 고침 (키워드 +1 · 주목 저자 +1)")
         self.assertIn("CSR-2", [t for k in ctx.interests.profiles[0].keywords for t in k.terms])
         st = self.state()
         self.assertNotIn("example.com", st)                              # 주소·제목은 기록하지 않는다

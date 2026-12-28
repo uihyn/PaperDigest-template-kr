@@ -7,6 +7,7 @@ import unittest
 from unittest import mock
 
 from paperdigest import europepmc, review, run
+from paperdigest.lang import say
 from paperdigest.mailer import Secrets
 from paperdigest.store import Store, open_data
 
@@ -35,9 +36,9 @@ class DownFinder:
 
 
 def summary():
-    return {"basis": "full_text", "conclusions": ["PRG-1 은 씨앗 부위 불일치를 허용한다."],
-            "results": ["결과 1.", "결과 2.", "결과 3.", "결과 4.", "결과 5."],
-            "relevance": ["piRNA 표적 인식 규칙 연구와 바로 이어진다."]}
+    return {"basis": "full_text", "conclusions": [say("PRG-1 은 씨앗 부위 불일치를 허용한다.", "PRG-1 tolerates seed mismatches.")],
+            "results": [f"{say('결과', 'Result')} {n}." for n in range(1, 6)],
+            "relevance": [say("piRNA 표적 인식 규칙 연구와 바로 이어진다.", "Ties in with the rules of piRNA target recognition.")]}
 
 
 def paper_like(rec: dict, pmid: str, title: str) -> dict:
@@ -84,12 +85,13 @@ class RunBase(unittest.TestCase):
         data = review.skeleton(period, sections)
         for sd in data["sections"]:
             for key, v in sd["scores"].items():
-                v.update(score=scores[key], reason="이유")
+                v.update(score=scores[key], reason=say("이유", "Reason"))
         review.validate(data, sections, self.cfg, fill=True)
         for sd in data["sections"]:
             sd["summaries"] = {k: summary() for k in sd["picks"]}
             if period.kind != "daily":
-                sd["topics"] = [{"name": "piRNA 표적 인식", "summary": "요약.", "papers": sd["picks"][:1]}]
+                sd["topics"] = [{"name": say("piRNA 표적 인식", "piRNA targeting"), "summary": say("요약.", "Summary."),
+                                 "papers": sd["picks"][:1]}]
         problems, _ = review.validate(data, sections, self.cfg)
         self.assertEqual(problems, [])
         self.t.push_review("claude/review-" + period.id, period.id, data)
@@ -255,8 +257,11 @@ class RunTest(RunBase):
                          "예약 실행: 21:47 예정이던 실행을 GitHub 가 8시간 36분 늦게 시작했습니다")
         self.assertEqual(run.schedule_note("17 4 * * *", at(14, 13, 40)),
                          "예약 실행: 13:17 예정이던 실행을 GitHub 가 23분 늦게 시작했습니다")
-        for cron in ("", "*/5 * * * *", "0 9 * * 1", "x y z"):
+        for cron in ("", "*/5 * * * *", "0 9 * * 1", "x y z", "47 25 * * *", "47 4, * * *"):
             self.assertEqual(run.schedule_note(cron, at(14, 7, 0)), "")
+        several = "47 4,6,8,10,13,15,18,21 * * *"          # 영어판: 시간대를 따로 적고 시각을 한 줄에 모아 적는다
+        for now, expected in ((at(14, 6, 50), "예약 실행: 06:47 예정"), (at(14, 0, 20), "예약 실행: 21:47 예정이던 실행을 GitHub 가 2시간 33분 늦게 시작했습니다")):
+            self.assertEqual(run.schedule_note(several, now, KST), expected)
 
     def test_search_query_rejected(self):
         self.finder = DownFinder(transient=False)

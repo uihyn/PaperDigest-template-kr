@@ -1,6 +1,6 @@
 import unittest
 
-from paperdigest import config, interests
+from paperdigest import config, interests, lang
 from paperdigest.interests import InterestsError
 
 from helpers import ROOT, sample_interests
@@ -9,11 +9,16 @@ from helpers import ROOT, sample_interests
 class OwnerFilesTest(unittest.TestCase):
     """저장소 주인이 고치는 두 파일. 무엇을 적었는지는 시험하지 않고 읽히는지만 본다."""
 
+    def setUp(self):
+        self.addCleanup(lang.use, lang.current())
+        config.set_language(ROOT / "config.toml")           # 관심사 파일의 이름은 말에 따라 다르다
+
     def test_interests(self):
+        blank = lang.say("키워드나 주목 저자를 하나 이상", "at least one keyword or author to follow")
         try:
-            self.assertTrue(interests.load(ROOT / "관심사.md").profiles)
+            self.assertTrue(interests.load(ROOT / interests.interests_file()).profiles)
         except InterestsError as e:                  # 아직 채우지 않은 빈칸 그대로라면 괜찮다
-            self.assertEqual([p for p in e.problems if "키워드나 주목 저자를 하나 이상" not in p], [])
+            self.assertEqual([p for p in e.problems if blank not in p], [])
 
     def test_config(self):
         self.assertTrue(config.load(ROOT / "config.toml").send_time)

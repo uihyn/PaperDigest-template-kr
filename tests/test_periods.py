@@ -45,11 +45,11 @@ class PeriodTest(unittest.TestCase):
         self.assertEqual((m.mail_name, m.short_label), ("월간 주목 논문", "2026년 12월"))
         q = periods.quarterly(D(2027, 1, 1))
         self.assertEqual((q.mail_name, q.short_label), ("분기 주목 논문", "2026년 4분기"))
-        self.assertEqual(periods.DAILY_MAIL, "일일 새 논문")
+        self.assertEqual(periods.daily_mail(), "일일 새 논문")
 
-    def test_korean_date(self):
-        self.assertEqual(periods.korean_date(D(2026, 12, 21)), "12월 21일 (월)")
-        self.assertEqual(periods.korean_date(D(2026, 12, 21), weekday=False), "12월 21일")
+    def test_show_date(self):
+        self.assertEqual(periods.show_date(D(2026, 12, 21)), "12월 21일 (월)")
+        self.assertEqual(periods.show_date(D(2026, 12, 21), weekday=False), "12월 21일")
         for bad in ("yearly-2026-12-21", "daily-2026-12", "../daily-2026-12-21"):
             with self.assertRaises(ValueError):
                 periods.parse_id(bad)

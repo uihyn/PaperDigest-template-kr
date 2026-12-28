@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import shutil
 import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
 
-from paperdigest import config, europepmc, interests
-
+from paperdigest import config, europepmc, interests, lang
 
 
 def _no_network(*args, **kwargs):
@@ -22,7 +22,9 @@ urllib.request.urlopen = _no_network
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 INTERESTS = FIXTURES / "관심사.md"          # 시험용 관심사. 저장소 주인이 고치는 관심사.md·config.toml 에는 기대지 않는다
+ENGLISH_INTERESTS = FIXTURES / "interests.md"      # 같은 내용의 영어판
 KST = dt.timezone(dt.timedelta(hours=9))
+HANGUL = re.compile("[ㄱ-ㅎㅏ-ㅣ가-힣]")
 
 
 def sample_records() -> list[dict]:
@@ -34,7 +36,7 @@ def sample_papers():
 
 
 def sample_interests():
-    return interests.load(INTERESTS)
+    return interests.load(lang.say(INTERESTS, ENGLISH_INTERESTS))
 
 
 def sample_config():
@@ -54,7 +56,9 @@ class TempRepo:
         self.repo = self.tmp / "work"
         sh("git", "init", "-q", "--bare", "-b", "main", str(self.origin), cwd=self.tmp)
         sh("git", "init", "-q", "-b", "main", str(self.repo), cwd=self.tmp)
-        shutil.copy(INTERESTS, self.repo / "관심사.md")
+        shutil.copy(lang.say(INTERESTS, ENGLISH_INTERESTS), self.repo / interests.interests_file())
+        if lang.current() != "ko":
+            (self.repo / "config.toml").write_text(f'language = "{lang.current()}"\n', encoding="utf-8")
         shutil.copy(ROOT / ".gitignore", self.repo / ".gitignore")
         self.git("config", "user.name", "t")
         self.git("config", "user.email", "t@example.com")
