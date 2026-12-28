@@ -47,7 +47,7 @@ class Config:
     daily_max_cards: int = 15
     daily_min_card_score: float = 3.0
     daily_send_when_empty: bool = False
-    daily_summaries: int = 10              # 매일 메일에서 Claude 가 요약할 최대 편수 (0 이면 요약 없이 초록 발췌만)
+    daily_summaries: int = 10              # 매일 메일에서 AI 가 요약할 최대 편수 (0 이면 요약 없이 초록 발췌만)
     weekly_day: int = 0
     weekly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 2, 5))
     monthly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 3, 10))
@@ -82,7 +82,7 @@ class Config:
 
     @property
     def daily_reviewed(self) -> bool:
-        """매일 메일도 Claude 가 평가·요약하는지."""
+        """매일 메일도 AI 가 평가·요약하는지."""
         return self.daily_enabled and self.daily_summaries > 0
 
     def enabled(self, kind: str) -> bool:

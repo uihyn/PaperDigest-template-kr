@@ -1,7 +1,7 @@
 """명령줄.
 
   python3 -m paperdigest workflow [자동|점검|시험 메일|지금 보내기]   GitHub Actions 가 부르는 명령
-  python3 -m paperdigest review pending                            Claude 예약 작업: 요약을 기다리는 일일·정기 메일
+  python3 -m paperdigest review pending                            AI 예약 작업: 요약을 기다리는 일일·정기 메일
   python3 -m paperdigest review collect                            (새벽) 오늘 논문 모으기가 끝나기를 기다림, 아직이면 Actions 를 깨움
   python3 -m paperdigest review start <이름>                        후보 보기 + review/<이름>.json 틀 만들기
   python3 -m paperdigest review check <이름>                        검사 (요약할 논문 정하고 요약 칸 더하기)
@@ -26,7 +26,7 @@ from .config import WEEKDAY_NAMES, Config, ConfigError
 from .interests import MAIL_NAMES, Interests, InterestsError
 from .match import Matcher, score_text
 from .models import Paper
-from .store import Store, StoreError, open_data
+from .store import MAIN_BRANCH, Store, StoreError, git, open_data
 
 log = logging.getLogger("paperdigest")
 ACTIONS = {"자동": "auto", "auto": "auto", "점검": "check", "check": "check", "시험 메일": "test", "시험메일": "test",
@@ -78,8 +78,8 @@ def describe_settings(cfg: Config, ints: Interests) -> list[str]:
         return cfg.enabled(kind)
 
     parts = [f"메일 시각 {cfg.send_time.strftime('%H:%M')} ({cfg.timezone})",
-             "매일 메일 " + ("끔" if not onoff("daily") else f"켬 (Claude 요약 최대 {cfg.daily_summaries}편)"
-                          if cfg.daily_reviewed else "켬 (Claude 요약 끔)")]
+             "매일 메일 " + ("끔" if not onoff("daily") else f"켬 (AI 요약 최대 {cfg.daily_summaries}편)"
+                          if cfg.daily_reviewed else "켬 (AI 요약 끔)")]
     if onoff("weekly"):
         parts.append(f"주간 {WEEKDAY_NAMES[cfg.weekly_day]}요일 {cfg.weekly.count_label}")
     if onoff("monthly"):
@@ -128,7 +128,7 @@ def describe_details(papers: list[Paper], journals: impact.Journals, today: dt.d
              f"학술지 논문 {len(articles)}편의 IF 는 공식 {official} · 추정 {estimated} · "
              f"못 찾음 {len(articles) - official - estimated} ({impact.TABLE_FILE} {table})"]
     if impact.outdated(journals.year, today):
-        lines.append(f"· 새 학술지 IF 가 나왔습니다. Claude 에게 '{impact.TABLE_FILE} 를 올해 IF 로 고쳐 줘' 라고 해 보세요")
+        lines.append(f"· 새 학술지 IF 가 나왔습니다. AI 에게 '{impact.TABLE_FILE} 를 올해 IF 로 고쳐 줘' 라고 해 보세요")
     return lines
 
 
@@ -215,10 +215,11 @@ def cmd_check(repo: Path) -> int:
     if shown:
         lines += describe_details(list(shown.values()), journals, now.date())
     try:
-        data = open_data(repo, create=False)
-        st = Store(data, now.date()).state
+        store = Store(open_data(repo, create=False), now.date())
+        st, helped = store.state, review.last_label(store, now.date())
         lines.append(f"✔ 실행 기록(data 갈래): 시작 {st.get('started')} · 마지막 모으기 {max(st['batches'], default='없음')} "
                      "· 매일 메일 " + (", ".join(f"{k or '기본'} {v}" for k, v in st["daily"].items()) or "아직"))
+        lines.append(f"✔ AI 요약: {helped}" if helped else "· AI 요약: 아직 받은 것이 없습니다 (선택, README.md 7단계)")
     except StoreError as e:
         lines.append(f"· 실행 기록: {e}")
     nxt = [p for p in periods.recent(now.date(), cfg, back=0, ahead=35)]
@@ -304,7 +305,7 @@ def cmd_workflow(repo: Path, action_name: str) -> int:
     return 1 if ctx.errors else 0
 
 
-# --------------------------------------------------------------------------- review (Claude 예약 작업)
+# --------------------------------------------------------------------------- review (저장소에서 일하는 AI 의 예약 작업)
 
 
 def _review_setup(repo: Path) -> tuple[Config, Interests, Store, dt.datetime]:
@@ -312,6 +313,12 @@ def _review_setup(repo: Path) -> tuple[Config, Interests, Store, dt.datetime]:
     now = run.now_local(cfg)
     store = Store(open_data(repo, create=False), now.date())
     return cfg, ints, store, now
+
+
+def _where(repo: Path) -> str:
+    """요약을 올릴 곳: 지금 갈래, main 이면 새 갈래."""
+    branch = git("branch", "--show-current", cwd=repo, check=False).stdout.strip()
+    return "새 갈래(`git switch -c ai/<이름>`)에" if branch in (MAIN_BRANCH, "") else f"지금 작업 갈래({branch})에"
 
 
 def cmd_review(repo: Path, sub: str, period_id: str | None) -> int:
@@ -322,7 +329,7 @@ def cmd_review(repo: Path, sub: str, period_id: str | None) -> int:
         return 1
     if sub == "collect":
         if not cfg.daily_reviewed:
-            print("매일 메일의 Claude 요약을 꺼 두어 기다리지 않습니다. 이제 `python3 -m paperdigest review pending` 을 실행하세요.")
+            print("매일 메일의 AI 요약을 꺼 두어 기다리지 않습니다. 이제 `python3 -m paperdigest review pending` 을 실행하세요.")
             return 0
         try:
             print(wake.collect(repo, cfg, now))
@@ -370,10 +377,11 @@ def cmd_review(repo: Path, sub: str, period_id: str | None) -> int:
         path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         print(f"# {period.name} 메일 {period.id} · {period.range_label} · 받는 날 {periods.korean_date(period.send_date)}")
         print(f"틀을 만들었습니다: {path.relative_to(repo)}")
-        print("1) 모든 후보의 scores 에 score(0~10 정수)와 reason(한국어 한 줄)을 채우세요.")
+        print("1) 모든 후보의 scores 에 score(0~10 정수)와 reason(한국어 한 줄)을 채우세요."
+              + ("" if data["by"] else " by 에는 요약하는 AI 의 이름(Gemini, ChatGPT, Claude)을 적으세요."))
         print(f"2) python3 -m paperdigest review check {period.id} 로 요약할 논문을 정하고, 더해진 요약 칸"
               + ("을" if period.kind == "daily" else "과 topics 를") + " 채우세요.")
-        print("3) check 가 '통과'할 때까지 고친 뒤 그 파일만 커밋해 지금 작업 갈래(claude/…)에 push 하세요.\n")
+        print(f"3) check 가 '통과'할 때까지 고친 뒤 그 파일만 커밋해 {_where(repo)} push 하세요.\n")
         for s in sections:
             print(review.describe(s, store, cfg))
             print()
@@ -401,7 +409,7 @@ def cmd_review(repo: Path, sub: str, period_id: str | None) -> int:
             for p in problems:
                 print(f"- {p}")
             return 1
-        print(f"\n✔ 통과. 이제 {path.relative_to(repo)} 만 커밋해 지금 작업 갈래(claude/…)에 push 하세요.")
+        print(f"\n✔ 통과. 이제 {path.relative_to(repo)} 만 커밋해 {_where(repo)} push 하세요.")
         return 0
     print(f"모르는 명령: review {sub}")
     return 2
@@ -425,7 +433,7 @@ def main(argv: list[str] | None = None) -> int:
     sp = ap.add_subparsers(dest="cmd", required=True)
     w = sp.add_parser("workflow", help="GitHub Actions 실행 (자동/점검/시험 메일/지금 보내기)")
     w.add_argument("action", nargs="?", default="자동")
-    r = sp.add_parser("review", help="일일·정기 메일 요약 (Claude 예약 작업용)")
+    r = sp.add_parser("review", help="일일·정기 메일 요약 (저장소에서 일하는 AI 의 예약 작업용)")
     r.add_argument("sub", choices=["pending", "collect", "start", "check"])
     r.add_argument("period", nargs="?")
     sp.add_parser("interests", help="관심사.md·config.toml 이 읽히는지 확인 (검색 안 함)")

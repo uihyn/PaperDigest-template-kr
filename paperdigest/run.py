@@ -1,13 +1,13 @@
 """자동 실행. 실행할 때마다 '그때까지 안 한 일'만 한다. 같은 일을 두 번 하지 않는다.
 
-  1. Claude 예약 작업이 claude/ 갈래에 올린 요약을 data 갈래로 옮긴다
-  2. 오늘 아직 안 모았으면 (보내는 시각 3시간 전부터) 새 논문을 모은다 (Europe PMC 가 잠시 안 되면 다음 실행에서 다시)
+  1. AI 가 올린 요약(작업 갈래나 main 의 review/)을 data 갈래로 옮긴다
+  2. 오늘 아직 안 모았으면 (보내는 시각 7시간 전부터) 새 논문을 모은다 (Europe PMC 가 잠시 안 되면 다음 실행에서 다시)
      모은 논문에 빠진 저자 소속과 학술지 IF 도 찾아 둔다 (details.py)
-  3. Claude 가 요약할 때 읽을 전문을 받아 둔다: 오늘 매일 메일의 논문, 받는 날이 다가온 정기 메일의 후보
-     (모은 뒤에 PMC 에 올라온 전문도 찾도록 PMC 번호를 하루 한 번 다시 확인한다)
-  4. 보내는 시각(기본 07:00)이 되면 매일 메일을 보낸다 (25분 안이면 기다렸다가). 그때까지 온 Claude 요약이 있으면 싣고,
-     없으면 초록에서 고른 문장으로 보낸다 (요약을 기다리느라 늦추지 않음)
-  5. 정기 메일: Claude 요약이 있으면 요약 메일, 저녁(review.wait_until)까지 없으면 후보 메일
+  3. AI 가 요약할 때 읽을 전문을 받아 둔다: 오늘 매일 메일의 논문, 받는 날이 다가온 정기 메일의 후보
+     (모은 뒤에 PMC 에 올라온 전문도 찾도록 PMC 번호를 하루 한 번 다시 확인한다). 명령을 못 돌리는 AI 에게 줄 부탁 글도 새로 쓴다 (ask.py)
+  4. 보내는 시각(기본 07:00)이 되면 매일 메일을 보낸다 (35분 안이면 기다렸다가). 그때까지 온 AI 요약이 있으면 싣고,
+     없으면 초록에서 고른 문장으로 보낸다 (요약을 기다리느라 늦추지 않음). 채팅 답이 그 뒤에 오면 요약본을 한 번 더 보낸다
+  5. 정기 메일: AI 요약이 있으면 요약 메일. 요약이 제때 오던 사람에게는 저녁(review.wait_until)까지 기다렸다가, 아니면 바로 후보 메일
   그 앞에 메일 창구: 받은편지함의 요청('키워드: …', '찾기: …')을 처리하고 답장한다 (inbox.py)
 """
 
@@ -22,20 +22,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import details, europepmc, impact, inbox, mailer, periods, render, review
+from . import ask, details, europepmc, impact, inbox, mailer, periods, render, review
 from .config import Config
-from .interests import Interests
+from .interests import Interests, Profile
 from .mailer import MailError, Secrets
 from .match import Matcher
 from .models import Paper
 from .periods import korean_date
-from .store import Store, normalize_title, open_data
+from .store import REQUEST_FILE, Store, normalize_title, open_data
 
 log = logging.getLogger("paperdigest")
 
-COLLECT_LEAD = dt.timedelta(hours=3)       # 보내는 시각 3시간 전부터 모은다 (GitHub 예약 실행이 늦어 새벽에 와도 미리 모아 둠)
-MAX_WAIT = dt.timedelta(minutes=25)        # 보내는 시각까지 이만큼 안이면 기다렸다 보낸다
+# 보내는 시각 7시간 전부터 모은다 (07:00 이면 0시부터). GitHub 예약 실행은 몇 시간씩 늦어, 저녁에 예약한 실행이 밤중에 오는 날이 많다.
+# 그때 모아 두면 Actions 를 깨우지 못하는 AI(ChatGPT 예약 작업 등)도 아침 메일 전에 요약할 수 있다. 그 뒤에 색인된 논문은 다음 날 모은다
+COLLECT_LEAD = dt.timedelta(hours=7)
+MAX_WAIT = dt.timedelta(minutes=35)        # 보내는 시각까지 이만큼 안이면 기다렸다 보낸다 (30분 전에 시작한 ChatGPT 예약 작업이 답을 저장하면 도는 실행까지)
 DAILY_CATCHUP_DAYS = 7                     # 매일 메일을 며칠 놓쳤으면 그 논문까지 모아 보낸다
+DAILY_HELPER_DAYS = 14                     # 이 안에 일일 요약이 제때 온 적이 있으면, 오늘 빠진 까닭을 메일에 한 줄 적는다
 DOWN_ALARM = dt.timedelta(hours=24)        # Europe PMC 가 이만큼 계속 안 되면 실패(빨간 X)로 알린다 (하루 한 번). 그보다 짧으면 ⚠ 만
 LATE_NOTE = dt.timedelta(minutes=30)       # 매일 메일이 보내는 시각보다 이만큼 늦고 그 까닭이 검색 서버면 메일에 적는다
 FULLTEXT_TRIES = 4                         # 서버가 바빠 못 받은 전문을 하루에 다시 묻는 횟수. 공개된 전문이 없으면 다음 날 다시
@@ -202,6 +205,17 @@ def late_note(ctx: Context) -> str:
             "그사이 들어온 논문도 모두 담았습니다.")
 
 
+def ask_file(ctx: Context, profile: Profile, mails: list[periods.Period]) -> ask.Ask | None:
+    """요약 없이 나가는 메일에 붙일 부탁 (채팅에 올리면 요약을 받는 파일). 덧붙이는 것이라 만들다 실패해도 메일은 보낸다."""
+    try:
+        found = [(m, [review.build_section(ctx.store, ctx.cfg, profile, m)]) for m in mails]
+        return ask.attachment(ctx.store, ctx.cfg, [(m, secs) for m, secs in found if secs[0].candidates])
+    except Exception as e:
+        log.exception("AI 채팅용 첨부 파일 오류")
+        ctx.warnings.append(f"AI 채팅용 첨부 파일을 만들지 못해 빼고 보냅니다: {e}")
+        return None
+
+
 def send_daily(ctx: Context) -> None:
     if not ctx.cfg.daily_enabled:
         return
@@ -218,18 +232,41 @@ def send_daily(ctx: Context) -> None:
         papers = [p for p in ctx.store.papers(start, ctx.today) if profile.name in p.themes]
         reviews = review.daily_results(ctx.store, ctx.cfg, profile, papers)
         if papers or ctx.cfg.daily_send_when_empty:
-            missing = bool(papers) and not reviews and ctx.cfg.daily_reviewed \
-                and review.daily_in_use(ctx.store, ctx.today)      # 늘 오던 요약이 오늘만 안 왔으면 메일에 한 줄
+            plain = bool(papers) and not reviews and ctx.cfg.daily_reviewed      # 받을 수 있는 요약 없이 나가는 메일
+            missing = review.helper(ctx.store, ctx.today, DAILY_HELPER_DAYS, ("daily",)) if plain else ""
+            days = [periods.daily(dt.date.fromisoformat(d)) for d in sorted({p.day for p in papers})]
             ctx.journals.label(papers)
-            mail = render.daily(papers, profile, ctx.cfg, ctx.today, next_periodic_label(ctx), late=late,
-                                reviews=reviews, missing=missing)
+            mail = render.daily(papers, profile, ctx.cfg, ctx.today, next_periodic_label(ctx), late=late, reviews=reviews,
+                                missing=missing, ask=ask_file(ctx, profile, days) if plain else None)
             if not send_mail(ctx, mail):
                 continue
         else:
             ctx.note(f"매일 메일{' · ' + profile.name if profile.name else ''}: 새 관심 논문이 없어 보내지 않음")
         ctx.store.state["daily"][profile.name] = ctx.today.isoformat()
         ctx.commit(f"매일 메일 {ctx.today}{' · ' + profile.name if profile.name else ''}: {len(papers)}편"
-                   + (f" (Claude 평가 {len(reviews)}편)" if reviews else ""))
+                   + (f" (AI 평가 {len(reviews)}편)" if reviews else ""))
+
+
+def send_daily_again(ctx: Context) -> None:
+    """매일 메일이 요약 없이 나간 뒤에 채팅 답이 왔으면(review.import_reviews 가 daily_again 에 적어 둠) 요약본을 한 번 더 보낸다."""
+    queue = ctx.store.state["daily_again"]
+    for profile in ctx.interests.profiles:
+        mine = sorted(pid for pid, themes in queue.items() if profile.name in themes)
+        if not mine:
+            continue
+        days = [periods.parse_id(pid).send_date for pid in mine]
+        papers = [p for d in days for p in ctx.store.papers(d, d) if profile.name in p.themes]
+        reviews = review.daily_results(ctx.store, ctx.cfg, profile, papers)
+        if reviews:
+            ctx.journals.label(papers)
+            mail = render.daily(papers, profile, ctx.cfg, days[-1], next_periodic_label(ctx), reviews=reviews, again=True)
+            if not send_mail(ctx, mail):
+                continue        # 다음 실행에서 다시
+        for pid in mine:
+            queue[pid].remove(profile.name)
+            if not queue[pid]:
+                del queue[pid]
+        ctx.commit(f"매일 메일 요약본 {', '.join(mine)}{' · ' + profile.name if profile.name else ''}: AI 평가 {len(reviews)}편")
 
 
 # --------------------------------------------------------------------------- 전문 받아 두기
@@ -283,7 +320,7 @@ def _fulltext_wanted(ctx: Context):
 
 
 def prepare_fulltext(ctx: Context, budget: float = FULLTEXT_BUDGET) -> None:
-    """Claude 가 요약할 때 읽을 전문을 받아 둔다. 끝나면 오늘 기록에 prepared 를 적는다 (예약 작업이 이것을 보고 시작함)."""
+    """AI 가 요약할 때 읽을 전문을 받아 두고 부탁 글을 새로 쓴다. 끝나면 오늘 기록에 prepared 를 적는다 (예약 작업이 이것을 보고 시작함)."""
     if ctx.cfg.review_full_text > 0:
         deadline = ctx.timer() + budget
         refresh_pmcids(ctx)
@@ -307,7 +344,18 @@ def prepare_fulltext(ctx: Context, budget: float = FULLTEXT_BUDGET) -> None:
     batch = ctx.store.batch(ctx.today.isoformat())
     if batch is not None:
         batch["prepared"] = True
+    write_request(ctx)
     ctx.commit("전문 받아 둠")
+
+
+def write_request(ctx: Context) -> None:
+    """명령을 못 돌리는 AI(ChatGPT 예약 작업 등)가 GitHub 에서 읽을 부탁 글을 지금 기다리는 메일로 새로 쓴다."""
+    try:
+        mails = review.waiting(ctx.store, ctx.cfg, ctx.interests, ctx.today, sent_too=True)
+        ctx.store.save_request(ask.request(ctx.store, ctx.cfg, mails, ctx.today))
+    except Exception as e:
+        log.exception("AI 에게 줄 부탁 글 오류")
+        ctx.warnings.append(f"AI 예약 작업이 읽을 {REQUEST_FILE} 을 새로 쓰지 못했습니다: {e}")
 
 
 # --------------------------------------------------------------------------- 정기 메일
@@ -315,7 +363,8 @@ def prepare_fulltext(ctx: Context, budget: float = FULLTEXT_BUDGET) -> None:
 
 def send_periodic(ctx: Context, force: bool) -> None:
     send_at = ctx.at(ctx.cfg.send_time)
-    wait_until = ctx.at(ctx.cfg.wait_until)
+    helper = review.helper(ctx.store, ctx.today)     # 요약이 제때 오던 사람에게만 저녁까지 기다렸다가 후보 메일
+    wait_until = ctx.at(ctx.cfg.wait_until) if helper else send_at
     for period in periods.recent(ctx.today, ctx.cfg, back=6):
         status = ctx.store.state["periodic"].setdefault(period.id, {})
         data = ctx.store.review(period.id)
@@ -339,20 +388,22 @@ def send_periodic(ctx: Context, force: bool) -> None:
                 if not due:
                     continue
                 picks = review.picks_of(sec, rsec, ctx.cfg)
-                mail = render.periodic(period, profile, ctx.cfg, sec.candidates, rsec, picks, late=(mode == "fallback"))
+                mail = render.periodic(period, profile, ctx.cfg, sec.candidates, rsec, picks, late=(mode == "fallback"),
+                                       by=review.written_by(data, profile.name))
                 if send_mail(ctx, mail):
                     status[profile.name] = {"mode": "review", "at": ctx.now.isoformat(timespec="minutes"),
                                             "papers": len(picks)}
-                    ctx.commit(f"{period.id}: Claude 요약 메일 ({len(picks)}편)")
+                    ctx.commit(f"{period.id}: AI 요약 메일 ({len(picks)}편)")
             elif mode == "fallback":
                 continue   # 후보 메일은 보냈고 요약을 기다리는 중
             elif force or period.send_date < ctx.today or ctx.now >= wait_until:
-                mail = render.periodic(period, profile, ctx.cfg, sec.candidates, None, [])
+                mail = render.periodic(period, profile, ctx.cfg, sec.candidates, None, [], by=helper,
+                                       ask=ask_file(ctx, profile, [period]))
                 if send_mail(ctx, mail):
                     status[profile.name] = {"mode": "fallback", "at": ctx.now.isoformat(timespec="minutes")}
                     ctx.commit(f"{period.id}: 후보 메일 (요약 전)")
-            else:
-                ctx.note(f"{label}: Claude 요약을 기다리는 중 (없으면 {ctx.cfg.wait_until.strftime('%H:%M')} 뒤 후보 메일)")
+            elif helper:
+                ctx.note(f"{label}: {helper} 요약을 기다리는 중 (없으면 {ctx.cfg.wait_until.strftime('%H:%M')} 뒤 후보 메일)")
 
 
 # --------------------------------------------------------------------------- 한 번 실행
@@ -384,7 +435,7 @@ def collect_failed(ctx: Context, e: europepmc.SourceError, force: bool) -> None:
         t = since.astimezone(ctx.cfg.tz)
         ctx.errors.append(f"모으기: Europe PMC(논문 검색 서버)가 {korean_date(t.date())} {t:%H:%M}부터 하루 넘게 응답하지 않아 "
                           f"매일 메일을 보내지 못하고 있습니다 ({e}). 자동 실행마다 계속 다시 모으고, 서버가 돌아오면 그사이 "
-                          "논문까지 빠짐없이 보냅니다. 며칠째 이어지면 Claude 에게 알려 주세요.")
+                          "논문까지 빠짐없이 보냅니다. 며칠째 이어지면 europepmc.org 에 접속되는지, 공지가 있는지 확인해 주세요.")
         return
     ctx.warnings.append(f"모으기: Europe PMC(논문 검색 서버)가 잠시 응답하지 않아 다음 자동 실행에서 다시 모읍니다 ({e}). "
                         "그사이 나온 논문도 그때 함께 모읍니다.")
@@ -411,10 +462,15 @@ def schedule_note(cron: str, now: dt.datetime) -> str:
 
 
 def take_reviews(ctx: Context) -> None:
-    imported = review.import_reviews(ctx.repo, ctx.store, ctx.cfg, ctx.interests)
-    if imported:
-        ctx.note("Claude 요약 도착: " + ", ".join(imported))
-        ctx.commit("Claude 요약 옮김: " + ", ".join(imported))
+    got = review.import_reviews(ctx.repo, ctx.store, ctx.cfg, ctx.interests, ctx.now)
+    ctx.errors += got.broken
+    ctx.warnings += [w for w in got.flawed if w not in ctx.warnings]      # 한 번 실행에서 두 번 볼 때도 알림은 한 번
+    if got.taken:
+        ctx.note(f"{' · '.join(sorted(set(got.taken.values())))} 요약 도착: " + ", ".join(sorted(got.taken)))
+    if got.taken or got.broken:
+        ctx.commit("AI 요약 옮김: " + (", ".join(sorted(got.taken)) or "없음 (읽지 못한 답)"))
+    if ctx.push:
+        review.clean_up(ctx.repo, got)
 
 
 def tick(ctx: Context, force: bool = False) -> None:
@@ -449,6 +505,7 @@ def tick(ctx: Context, force: bool = False) -> None:
             take_reviews(ctx)           # 기다리는 동안 올라온 일일 요약까지 싣는다
     if has_batch and (force or ctx.now >= send_at):
         send_daily(ctx)
+    send_daily_again(ctx)
     if has_batch and not prepared:
         prepare_fulltext(ctx)
     send_periodic(ctx, force)
@@ -456,7 +513,7 @@ def tick(ctx: Context, force: bool = False) -> None:
 
 def run_once(repo: Path, cfg: Config, interests: Interests, secrets: Secrets, now: dt.datetime,
              force: bool = False, **overrides) -> Context:
-    """Actions 한 번 실행: data 갈래 열기 → Claude 요약 옮기기 → tick → 기록 올리기."""
+    """Actions 한 번 실행: data 갈래 열기 → AI 요약 옮기기 → tick → 기록 올리기."""
     store = Store(open_data(repo, create=True), now.date())
     ctx = Context(repo=repo, cfg=cfg, interests=interests, store=store, secrets=secrets, now=now, **overrides)
     take_reviews(ctx)

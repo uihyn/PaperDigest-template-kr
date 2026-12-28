@@ -5,8 +5,9 @@
   state.json                        언제 무엇을 모았고 보냈는지
   papers/2026-12.jsonl              모은 논문 (한 줄에 한 편), 모은 달마다 한 파일
   journals.json                     학술지마다 찾아 둔 IF 추정치 (공식 값은 main 의 학술지-IF.md)
-  fulltext/MED_41234567.txt         Claude 가 읽을 논문의 전문 (구할 수 있을 때만)
-  reviews/weekly-2026-12-21.json    Claude 예약 작업이 쓴 평가·요약 (매일 메일은 daily-2026-12-16.json)
+  fulltext/MED_41234567.txt         AI 가 요약할 때 읽을 논문의 전문 (구할 수 있을 때만)
+  reviews/weekly-2026-12-21.json    AI 가 쓴 평가·요약 (매일 메일은 daily-2026-12-16.json)
+  ai/request.md                     저장소에서 명령을 돌리지 못하는 AI 에게 주는 부탁 (ask.py)
 """
 
 from __future__ import annotations
@@ -14,8 +15,10 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import os
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Iterable
@@ -24,10 +27,15 @@ from .models import Paper, normalize_title  # noqa: F401  (run 이 여기서 가
 
 log = logging.getLogger(__name__)
 
+MAIN_BRANCH = "main"
 DATA_BRANCH = "data"
 DATA_DIR = ".data"
+REQUEST_FILE = "ai/request.md"
 STATE_VERSION = 1
 KEEP_DAYS = 400
+KEEP_TAKEN_DAYS = 60                  # 이미 옮긴 요약 파일의 해시를 이만큼 간직한다 (같은 파일을 두 번 옮기지 않게)
+BOT_NAME = "paper-digest"
+BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 
 DATA_README = """# 실행 기록 (data 갈래)
 
@@ -37,8 +45,9 @@ DATA_README = """# 실행 기록 (data 갈래)
 - `state.json`: 언제 논문을 모았고 어떤 메일을 보냈는지
 - `papers/`: 모은 논문 (달마다 한 파일)
 - `journals.json`: 학술지의 IF 추정치 (OpenAlex)
-- `fulltext/`: 꼭 볼 논문 후보의 전문 (Claude 가 요약할 때 읽음)
-- `reviews/`: Claude 예약 작업이 쓴 평가·요약
+- `fulltext/`: 꼭 볼 논문 후보의 전문 (AI 가 요약할 때 읽음)
+- `reviews/`: AI 가 쓴 평가·요약
+- `ai/request.md`: 평가·요약을 기다리는 논문과 답하는 법 (ChatGPT 예약 작업 등이 읽음)
 """
 
 
@@ -54,6 +63,39 @@ def git(*args: str, cwd: Path, check: bool = True, quiet: bool = False) -> subpr
     if proc.returncode != 0 and not quiet:
         log.debug("git %s: %s", " ".join(args), proc.stderr.strip())
     return proc
+
+
+def git_bytes(repo: Path, *args: str, data: bytes | None = None, env: dict | None = None,
+              check: bool = True) -> subprocess.CompletedProcess:
+    """git() 과 같지만 글을 바이트 그대로 주고받는다 (파일 내용을 다룰 때)."""
+    proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, input=data, capture_output=True,
+                          env={**os.environ, **(env or {})})
+    if check and proc.returncode != 0:
+        raise StoreError(f"git {' '.join(args[:2])} 실패: {proc.stderr.decode('utf-8', 'replace').strip()}")
+    return proc
+
+
+def commit_onto(repo: Path, base: str, files: dict[str, str | None], message: str) -> str:
+    """base 커밋 위에 파일 몇 개만 바꾼 새 커밋을 만든다 (작업 폴더와 지금 갈래는 그대로). 글이 None 인 파일은 지운다. → 커밋 id."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        git_bytes(repo, "read-tree", base, env=env)
+        for path, text in files.items():
+            if text is None:
+                git_bytes(repo, "update-index", "--force-remove", "--", path, env=env)
+                continue
+            blob = git_bytes(repo, "hash-object", "-w", "--stdin", data=text.encode("utf-8")).stdout.decode().strip()
+            git_bytes(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{path}", env=env)
+        tree = git_bytes(repo, "write-tree", env=env).stdout.decode().strip()
+    who = {"GIT_AUTHOR_NAME": BOT_NAME, "GIT_AUTHOR_EMAIL": BOT_EMAIL,
+           "GIT_COMMITTER_NAME": BOT_NAME, "GIT_COMMITTER_EMAIL": BOT_EMAIL}
+    return git_bytes(repo, "commit-tree", tree, "-p", base, "-m", message, env=who).stdout.decode().strip()
+
+
+def repo_url() -> str:
+    """이 저장소의 GitHub 주소 (Actions 에서 돌 때만, 아니면 "")."""
+    server, repo = os.environ.get("GITHUB_SERVER_URL", ""), os.environ.get("GITHUB_REPOSITORY", "")
+    return f"{server}/{repo}" if server and repo else ""
 
 
 def remote_branch_exists(repo: Path, branch: str = DATA_BRANCH) -> bool:
@@ -114,7 +156,7 @@ class Store:
         st.setdefault("version", STATE_VERSION)
         st.setdefault("started", self.today.isoformat())
         st.setdefault("collected_through", "")
-        for key in ("batches", "daily", "periodic", "fulltext"):
+        for key in ("batches", "daily", "periodic", "fulltext", "reviews", "taken", "daily_again"):
             st.setdefault(key, {})
         st.pop("fulltext_tries", None)      # 2026-12 이전 기록: 두 번 실패하면 다시 묻지 않던 횟수 (이제 하루 단위로 fulltext 에)
         return st
@@ -123,7 +165,10 @@ class Store:
         cutoff = (self.today - dt.timedelta(days=KEEP_DAYS)).isoformat()
         st = self.state
         st["batches"] = {k: v for k, v in st["batches"].items() if k >= cutoff}
-        st["periodic"] = {k: v for k, v in st["periodic"].items() if k.split("-", 1)[-1] >= cutoff}
+        for key in ("periodic", "reviews"):
+            st[key] = {k: v for k, v in st[key].items() if k.split("-", 1)[-1] >= cutoff}
+        fresh = (self.today - dt.timedelta(days=KEEP_TAKEN_DAYS)).isoformat()
+        st["taken"] = {k: day for k, day in st["taken"].items() if day >= fresh}
         for name, data in (("state.json", st), ("journals.json", self.journals)):
             if data:
                 (self.root / name).write_text(json.dumps(data, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
@@ -241,6 +286,13 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
+    # ------------------------------------------------------------------ 명령을 못 돌리는 AI 에게 줄 부탁
+
+    def save_request(self, text: str) -> None:
+        path = self.root / REQUEST_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
     # ------------------------------------------------------------------ git
 
     def commit(self, message: str, push: bool = True) -> bool:
@@ -249,8 +301,7 @@ class Store:
         git("add", "-A", cwd=self.root)
         if git("diff", "--cached", "--quiet", cwd=self.root, check=False, quiet=True).returncode == 0:
             return False
-        git("-c", "user.name=paper-digest", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
-            "commit", "-q", "-m", message, cwd=self.root)
+        git("-c", f"user.name={BOT_NAME}", "-c", f"user.email={BOT_EMAIL}", "commit", "-q", "-m", message, cwd=self.root)
         if not push:
             return True
         last = ""

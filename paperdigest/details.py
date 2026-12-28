@@ -2,7 +2,7 @@
 
   - 소속: PubMed 논문은 Europe PMC 의 검색 결과에 함께 온다. 프리프린트는 거기에 없어 Crossref 에 DOI 로 묻는다 (무료, 키 없음).
   - IF: 학술지-IF.md 의 공식 값, 표에 없는 학술지는 OpenAlex 의 추정치 (impact.py).
-못 찾아도 메일은 그대로 나간다. 관심사 점수와 Claude 평가에는 쓰지 않는다.
+못 찾아도 메일은 그대로 나간다. 관심사 점수와 AI 평가에는 쓰지 않는다.
 """
 
 from __future__ import annotations

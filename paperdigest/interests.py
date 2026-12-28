@@ -1,6 +1,6 @@
 """관심사.md 읽기.
 
-    ## 연구 요약     자유 문단. Claude 가 평가·요약할 때의 기준 (메일에는 나오지 않음)
+    ## 연구 요약     자유 문단. AI 가 평가·요약할 때의 기준 (메일에는 나오지 않음)
     ## 연구 주제     한 줄에 하나
     ## 연구 주장     한 줄에 하나 (가설)
     ## 키워드        한 줄에 하나:   용어[, 같은 뜻의 용어 …] [(함께: 낱말, …)]
@@ -76,7 +76,7 @@ class Profile:
         return self.name or "내 관심사"
 
     def research_text(self) -> str:
-        """Claude 평가 기준과 유사도 계산에 쓰는 글: 연구 요약 + 주제 + 주장."""
+        """AI 평가 기준과 유사도 계산에 쓰는 글: 연구 요약 + 주제 + 주장."""
         parts = []
         if self.summary:
             parts.append("[연구 요약]\n" + self.summary)
@@ -297,7 +297,7 @@ def parse(text: str, source: str = "관심사.md") -> Interests:
         if not p.keywords and not p.authors:
             where = f"테마 '{p.name}'" if p.name else source
             problems.append(f"{where}: 키워드나 주목 저자를 하나 이상 적어 주세요. 이것으로 논문을 찾습니다. "
-                            "빈칸은 Claude 에게 채워 달라고 할 수 있습니다 (README.md 3단계).")
+                            "빈칸은 AI 에게 채워 달라고 할 수 있습니다 (README.md 3단계).")
     if problems:
         raise InterestsError(problems)
     return Interests(profiles=profiles, themed=bool(blocks), warnings=warnings)

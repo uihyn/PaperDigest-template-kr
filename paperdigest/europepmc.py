@@ -3,7 +3,7 @@
 키 없이 쓰는 무료 공개 API 입니다 (https://europepmc.org/RestfulWebService).
   - 관심사.md 의 키워드·주목 저자로 검색식을 만들고 제목·초록에서만 찾습니다.
   - 매일 새로 들어온 논문만 보려고 FIRST_IDATE (Europe PMC 에 처음 들어온 날)로 기간을 정합니다.
-  - Claude 가 읽을 전문은 PMC(NCBI)와 bioRxiv 의 JATS XML 에서 받습니다 (공개된 것만). PMC 번호는 논문을 모은 뒤 며칠 지나
+  - AI 가 읽을 전문은 PMC(NCBI)와 bioRxiv 의 JATS XML 에서 받습니다 (공개된 것만). PMC 번호는 논문을 모은 뒤 며칠 지나
     생기는 일이 많아 NCBI ID Converter 로 다시 확인합니다 (find_pmcids). 둘 다 키 없이 쓰는 무료 공개 서비스입니다.
   - 저자 소속은 PubMed 논문이면 검색 결과에 함께 옵니다 (프리프린트의 소속은 details.py 가 Crossref 에서 찾음).
 """

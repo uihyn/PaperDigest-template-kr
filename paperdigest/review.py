@@ -1,40 +1,66 @@
-"""일일 메일과 정기 메일(주간·월간·분기)의 평가·요약을 Claude 예약 작업과 주고받는다 (Claude API 없이 구독으로).
+"""일일 메일과 정기 메일(주간·월간·분기)의 평가·요약을 AI 와 주고받는다 (AI 의 API 없이, 각자 쓰는 구독이나 무료 채팅으로).
 
-Claude 예약 작업은 이 저장소를 열고 이렇게 일한다 (.claude/skills/paper-review/SKILL.md):
+저장소에서 명령을 돌릴 수 있는 AI(Claude 예약 작업, Gemini 의 Antigravity 등)는 이렇게 일한다 (.claude/skills/paper-review/SKILL.md):
 
   python3 -m paperdigest review pending          요약을 기다리는 메일 (예: daily-2026-12-16, weekly-2026-12-21)
   python3 -m paperdigest review collect          새벽에 오늘 논문을 아직 모으지 않았으면 Actions 를 깨워 모은다 (wake.py)
   python3 -m paperdigest review start <이름>      후보와 기준을 보여 주고 review/<이름>.json 틀을 만든다
-      → Claude 가 모든 후보의 점수(0~10)와 한 줄 이유를 채운다
+      → AI 가 모든 후보의 점수(0~10)와 한 줄 이유를 채운다
   python3 -m paperdigest review check <이름>      점수대로 요약할 논문을 정하고 요약 칸을 더한다
-      → Claude 가 요약(핵심 결론·주요 결과·내 연구와의 관련성)과 핵심 주제(정기 메일만)를 채운다
-  python3 -m paperdigest review check <이름>      '통과'가 나오면 review/<이름>.json 만 claude/ 갈래에 올린다
+      → AI 가 요약(핵심 결론·주요 결과·내 연구와의 관련성)과 핵심 주제(정기 메일만)를 채운다
+  python3 -m paperdigest review check <이름>      '통과'가 나오면 review/<이름>.json 만 자기 작업 갈래(claude/… 등)에 올린다
 
-Actions 는 claude/ 갈래의 review/*.json 을 검사해 data 갈래(reviews/)로 옮기고, 요약만 담긴 갈래는 지운다.
+명령을 돌리지 못하는 AI(ChatGPT 예약 작업, 채팅)는 부탁 글(ask.py)을 읽고, 답(answer.py)을 main 의 review/ 에 파일 하나로 남긴다.
+
+Actions 는 원격 갈래의 review/*.json 을 data 갈래(reviews/)로 옮기고, 요약만 담긴 갈래와 main 의 답 파일은 지운다.
 일일 메일은 요약을 기다리지 않는다: 보내는 시각까지 온 요약만 싣고, 늦게 온 요약은 주간 메일의 평가에 이어 쓴다.
+다만 명령 없이 온 답은 사람이 붙여 넣었거나 저장을 허락한 것이라, 늦었으면 요약본 메일을 한 번 더 보낸다 (run.send_daily_again).
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import logging
+import os
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import periods
+from . import answer, periods
 from .config import Config, PeriodConfig
 from .interests import Interests, Profile
 from .match import score_text
 from .models import Paper
-from .periods import Period
-from .store import Store, git
+from .periods import Period, korean_date
+from .store import DATA_BRANCH, MAIN_BRANCH, Store, commit_onto, git, git_bytes
 
 log = logging.getLogger(__name__)
 
 REVIEW_DIR = "review"
 FILL_FLOOR = 4          # 정기 메일에서 최소 편수를 채울 때도 이 점수 아래는 고르지 않는다. 일일 메일은 이 점수부터 요약한다
 BASES = ("full_text", "abstract")
+SUMMARY_KEYS = ("basis", "conclusions", "results", "relevance")
+AI_NAMES = {"Claude": ("claude", "anthropic"), "ChatGPT": ("gpt", "codex", "openai"),
+            "Gemini": ("gemini", "antigravity", "google")}
+TRY_AGAIN = "AI 에게 '메일용으로 다시 줘' 라고 해서 나온 상자를 통째로 다시 붙여 넣어 주세요"
+HELPER_DAYS = 35        # 이 안에 제시간에 온 요약이 있으면 그 AI 를 '요즘 쓰는 AI' 로 본다 (월간 메일만 켠 사람도 이어지게)
+
+
+def ai_name(*hints: object) -> str:
+    """요약을 쓴 AI 의 이름 (메일에 'ChatGPT 8/10' 처럼 보임). 앞의 단서(파일의 by, 갈래 이름)부터 보고, 모르는 이름이면 'AI'."""
+    for hint in hints:
+        text = str(hint or "").lower()
+        for name, words in AI_NAMES.items():
+            if any(w in text for w in words):
+                return name
+    return "AI"
+
+
+def written_by(data: dict | None, theme: str) -> str:
+    """이 테마의 평가를 쓴 AI 이름 (테마마다 다른 AI 가 답했으면 섹션에 적혀 있다)."""
+    return ai_name((section_data(data, theme) or {}).get("by"), (data or {}).get("by"))
 
 
 # --------------------------------------------------------------------------- 후보와 고르기
@@ -60,15 +86,17 @@ class Section:
         return p.match(self.theme).score if p else 0.0
 
 
-def _earlier(store: Store, theme: str, before: str) -> tuple[dict[str, dict], dict[str, dict]]:
-    """앞선 메일의 점수와 요약. 같은 논문이 여럿에 있으면 더 넓게 견준 쪽(일일 < 주간 < 월간 < 분기)을 쓴다."""
-    def breadth(item: tuple[str, dict]) -> tuple[int, str]:
-        kind, _, day = item[0].partition("-")
-        return (periods.KINDS.index(kind) if kind in periods.KINDS else -1, day)
+def _breadth(pid: str) -> tuple[int, str]:
+    """메일 이름을 좁게 견준 것부터 늘어놓는 차례: 일일 < 주간 < 월간 < 분기."""
+    kind, _, day = pid.partition("-")
+    return periods.KINDS.index(kind) if kind in periods.KINDS else -1, day
 
+
+def _earlier(store: Store, theme: str, before: str) -> tuple[dict[str, dict], dict[str, dict]]:
+    """앞선 메일의 점수와 요약. 같은 논문이 여럿에 있으면 더 넓게 견준 쪽을 쓴다."""
     scores: dict[str, dict] = {}
     summaries: dict[str, dict] = {}
-    for pid, data in sorted(store.reviews(), key=breadth):
+    for pid, data in sorted(store.reviews(), key=lambda x: _breadth(x[0])):
         if pid == before:
             continue
         for sec in data.get("sections", []):
@@ -183,12 +211,19 @@ def _strings(value, lo: int, hi: int, name: str, key: str, problems: list[str], 
             problems.append(f"{key}: {name} 의 문장이 너무 깁니다 ({len(x)}자, {max_len}자 이하로).")
 
 
+def _carried(earlier: dict) -> dict:
+    """앞선 메일에서 쓴 요약을 이번 메일로 옮길 때 가져갈 칸."""
+    return {k: earlier[k] for k in SUMMARY_KEYS if k in earlier}
+
+
 def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = False) -> tuple[list[str], list[str]]:
-    """review 파일 검사. → (고칠 점, 알림). fill=True 면(Claude 가 쓰는 중) 요약할 논문의 요약 칸을 data 에 더한다."""
+    """review 파일 검사. → (고칠 점, 알림). fill=True 면(AI 가 쓰는 중) 요약할 논문의 요약 칸을 data 에 더한다."""
     problems: list[str] = []
     notes: list[str] = []
     if not isinstance(data, dict) or not isinstance(data.get("sections"), list):
         return ["파일 맨 위에 \"sections\": [...] 가 있어야 합니다. review start 로 틀을 다시 만드세요."], notes
+    if fill and not str(data.get("by") or "").strip():
+        problems.append("by 에 이 요약을 쓰는 AI 이름을 적으세요 (Claude, ChatGPT, Gemini). 메일의 점수 앞에 보입니다.")
     by_theme = {s.get("theme", ""): s for s in data["sections"] if isinstance(s, dict)}
     for sec in sections:
         name = f"[테마 {sec.theme}] " if sec.theme else ""
@@ -226,8 +261,7 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
             if not isinstance(s, dict):
                 if fill:
                     earlier = sec.earlier_summaries.get(key)
-                    summaries[key] = ({k: earlier[k] for k in ("basis", "conclusions", "results", "relevance")
-                                       if k in earlier} if earlier else
+                    summaries[key] = (_carried(earlier) if earlier else
                                       {"basis": "", "conclusions": [], "results": [], "relevance": []})
                     if earlier:
                         notes.append(f"{name}{key}: {earlier.get('from')} 의 요약을 옮겨 두었습니다 (고쳐도 됩니다).")
@@ -271,9 +305,9 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
 
 def skeleton(period: Period, sections: list[Section], existing: dict | None = None) -> dict:
     old = {s.get("theme", ""): s for s in (existing or {}).get("sections", []) if isinstance(s, dict)}
+    by = (existing or {}).get("by") or ("Claude 예약 작업" if os.environ.get("CLAUDECODE") else "")   # Claude Code 안이면 묻지 않고 채운다
     out = {"period": period.id, "kind": period.kind,
-           "range": f"{period.start.isoformat()} ~ {period.end.isoformat()}", "by": "Claude 예약 작업",
-           "sections": []}
+           "range": f"{period.start.isoformat()} ~ {period.end.isoformat()}", "by": by, "sections": []}
     for sec in sections:
         prev = old.get(sec.theme, {})
         prev_scores = prev.get("scores") or {}
@@ -287,6 +321,8 @@ def skeleton(period: Period, sections: list[Section], existing: dict | None = No
             else:
                 scores[p.key] = {"score": None, "reason": ""}
         out["sections"].append({"theme": sec.theme, "scores": scores, "summaries": prev.get("summaries") or {}})
+        if prev.get("by"):
+            out["sections"][-1]["by"] = prev["by"]
         if period.kind != "daily":
             out["sections"][-1]["topics"] = prev.get("topics") or []
     return out
@@ -300,7 +336,7 @@ def review_file(repo: Path, period_id: str) -> Path:
 
 
 def daily_results(store: Store, cfg: Config, profile: Profile, papers: list[Paper]) -> dict[str, dict]:
-    """일일 메일에 실을 Claude 평가: {논문 key: {"score", "reason", "summary"}}. 논문을 모은 날의 요약(daily-<날짜>)에서
+    """일일 메일에 실을 AI 평가: {논문 key: {"score", "reason", "summary", "by"}}. 논문을 모은 날의 요약(daily-<날짜>)에서
     찾으므로 며칠 치를 모아 보내도 된다. 요약하지 않은 논문은 summary 가 None, 평가 전인 논문은 빠진다."""
     out: dict[str, dict] = {}
     if not cfg.daily_reviewed:
@@ -312,97 +348,272 @@ def daily_results(store: Store, cfg: Config, profile: Profile, papers: list[Pape
         if sd is None:
             continue
         sec = build_section(store, cfg, profile, period, data)
-        picks = picks_of(sec, sd, cfg)
+        picks, by = picks_of(sec, sd, cfg), written_by(data, profile.name)
         for key, score in scores_of(sd).items():
             out[key] = {"score": score, "reason": str(sd["scores"][key].get("reason", "")),
-                        "summary": (sd.get("summaries") or {}).get(key) if key in picks else None}
+                        "summary": (sd.get("summaries") or {}).get(key) if key in picks else None, "by": by}
     shown = {p.key for p in papers}
     return {k: v for k, v in out.items() if k in shown}
 
 
-def daily_in_use(store: Store, today: dt.date, days: int = 14) -> bool:
-    """요즘 일일 요약이 오고 있었는지 (그런데 오늘만 늦었으면 메일에 한 줄 적는다)."""
-    return any(store.review_path(periods.daily(today - dt.timedelta(days=i)).id).exists() for i in range(1, days + 1))
+def helper(store: Store, today: dt.date, days: int = HELPER_DAYS, kinds: tuple[str, ...] = periods.KINDS) -> str:
+    """요즘 메일 시각에 맞춰 요약을 보내오는 AI 의 이름, 없으면 "". 메일이 나간 뒤에 온 요약은 치지 않는다.
+    이름이 있으면 정기 메일은 그 요약을 저녁까지 기다리고, 일일 메일은 오늘 요약이 빠진 까닭을 한 줄 적는다."""
+    latest = ("", "")
+    for pid, data in store.reviews():
+        kind, _, day = pid.partition("-")
+        on_time = not store.state["reviews"].get(pid, {}).get("late")
+        if kind in kinds and on_time and (today - dt.timedelta(days=days)).isoformat() <= day \
+                <= (today + dt.timedelta(days=1)).isoformat():
+            latest = max(latest, (day, ai_name(data.get("by"))))
+    return latest[1]
 
 
-# --------------------------------------------------------------------------- claude/ 갈래
+def last_label(store: Store, today: dt.date) -> str:
+    """점검에 보일 한 줄: 마지막으로 온 요약과 그것을 쓴 AI ("" 면 온 적 없음)."""
+    got = [(day, pid, data) for pid, data in store.reviews() for _, _, day in [pid.partition("-")]]
+    if not got:
+        return ""
+    day, pid, data = max(got, key=lambda x: x[:2])
+    return (f"{ai_name(data.get('by'))} · 마지막 {periods.parse_id(pid).name} 요약 {korean_date(min(dt.date.fromisoformat(day), today))}"
+            + (" (메일이 나간 뒤에 옴)" if store.state["reviews"].get(pid, {}).get("late") else ""))
 
 
-def fetch_claude_branches(repo: Path) -> list[str]:
-    git("fetch", "-q", "--no-tags", "--depth=50", "origin", "+refs/heads/claude/*:refs/remotes/origin/claude/*",
-        cwd=repo, check=False)
-    out = git("for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/claude/", cwd=repo, check=False)
-    return [b for b in out.stdout.split() if b]
+# --------------------------------------------------------------------------- 채팅 답
 
 
-def branch_reviews(repo: Path, branch: str) -> dict[str, str]:
-    """갈래 안의 review/<이름>.json → {이름: 파일 내용}."""
-    out = git("ls-tree", "-r", "--name-only", branch, "--", f"{REVIEW_DIR}/", cwd=repo, check=False)
+def _place(sections: list[Section], theme: str, name: str) -> tuple[str, str] | None:
+    """답에 적힌 논문 하나 → (테마, 후보 id). 'MED:' 를 빼먹거나 'PMID 41500001' 처럼 적은 것도 알아본다.
+    테마를 적지 않았거나 모르는 테마면 그 논문이 한 테마에만 후보로 있을 때 받는다."""
+    number = name.upper().replace(" ", ":").rsplit(":", 1)[-1]
+    found = [(sec.theme, p.key) for sec in sections for p in sec.candidates
+             if p.key == name or p.key.rsplit(":", 1)[-1].upper() == number]
+    named = [x for x in found if x[0].casefold() == theme.casefold()]
+    return named[0] if named else found[0] if len(found) == 1 else None
+
+
+def from_answer(ans: answer.Answer, period: Period, sections: list[Section], existing: dict | None,
+                cfg: Config) -> dict | None:
+    """채팅 답을 review 파일 모양으로. 답에 없는 논문은 앞선 메일의 점수·요약이 있으면 이어 쓰고, 없으면 평가 전으로 둔다.
+    모든 후보에 앞선 점수가 있는 테마는 답이 비어 있어도 '그대로 쓰라'는 뜻으로 본다. 답이 다루지 않은 테마는 existing(먼저 온 답)의
+    것을 남긴다. 후보를 하나도 다루지 않은 답이면 None."""
+    data = skeleton(period, sections, existing)
+    data["by"] = by = ai_name(ans.by)
+    by_theme = {sd["theme"]: sd for sd in data["sections"]}
+    topics: dict[str, list[dict]] = {}
+    answered = set()
+    for r in ans.papers:
+        if place := _place(sections, r.theme, r.id):
+            theme, key = place
+            by_theme[theme]["scores"][key] = {"score": r.score, "reason": r.reason}
+            if r.summary:
+                by_theme[theme]["summaries"][key] = r.summary
+            answered.add(theme)
+    for t in ans.topics if period.kind != "daily" else []:
+        if refs := [place for x in t["papers"] if (place := _place(sections, t["theme"], x))]:
+            theme = refs[0][0]
+            topics.setdefault(theme, []).append({"name": t["name"], "summary": t["summary"],
+                                                 "papers": [key for where, key in refs if where == theme]})
+            answered.add(theme)
+    kept = []
+    for sec in sections:
+        sd = by_theme[sec.theme]
+        if not section_data(existing, sec.theme) and all(p.key in sec.earlier_scores for p in sec.candidates):
+            answered.add(sec.theme)
+        sd["scores"] = {k: v for k, v in sd["scores"].items() if isinstance(v.get("score"), int)}
+        if not sd["scores"]:
+            answered.discard(sec.theme)
+        if sec.theme in answered:
+            sd["by"] = by
+            for key in picks_of(sec, sd, cfg):
+                if key not in sd["summaries"] and key in sec.earlier_summaries:
+                    sd["summaries"][key] = _carried(sec.earlier_summaries[key])
+            if sec.theme in topics:
+                sd["topics"] = topics[sec.theme][:answer.MAX_TOPICS]
+        if sec.theme in answered or section_data(existing, sec.theme):
+            kept.append(sd)
+    data["sections"] = kept
+    return data if answered else None
+
+
+# --------------------------------------------------------------------------- 원격 갈래에 올라온 요약
+
+
+def fetch_branches(repo: Path) -> list[str]:
+    """요약이 올라올 수 있는 원격 갈래 (기록용 data 는 뺌). 작업 갈래의 이름은 AI 마다 다르다 (claude/…, codex/… 등)."""
+    listed = git("ls-remote", "--heads", "origin", cwd=repo, check=False).stdout.splitlines()
+    names = [line.split("\trefs/heads/", 1)[1] for line in listed if "\trefs/heads/" in line]
+    names = [n for n in names if n != DATA_BRANCH]
+    if names:
+        shallow = git("rev-parse", "--is-shallow-repository", cwd=repo, check=False).stdout.strip() == "true"
+        git("fetch", "-q", "--no-tags", *(["--depth=50"] if shallow else []), "origin",
+            *(f"+refs/heads/{n}:refs/remotes/origin/{n}" for n in names), cwd=repo, check=False)
+    return names
+
+
+def _files(repo: Path, branch: str) -> dict[str, str]:
+    """갈래 안의 review/<이름>.json → {경로: blob id}."""
+    out = git("ls-tree", "-r", f"refs/remotes/origin/{branch}", "--", f"{REVIEW_DIR}/", cwd=repo, check=False)
     found = {}
-    for path in out.stdout.split("\n"):
-        path = path.strip()
-        if path.startswith(f"{REVIEW_DIR}/") and path.endswith(".json") and path.count("/") == 1:
-            show = git("show", f"{branch}:{path}", cwd=repo, check=False)
-            if show.returncode == 0:
-                found[Path(path).stem] = show.stdout
+    for line in out.stdout.splitlines():
+        info, _, path = line.partition("\t")
+        if path.endswith(".json") and path.count("/") == 1:
+            found[path] = info.split()[2]
     return found
 
 
+def _text(repo: Path, blob: str) -> str:
+    return git_bytes(repo, "cat-file", "blob", blob).stdout.decode("utf-8", "replace")
+
+
 def only_reviews(repo: Path, branch: str) -> bool:
-    """claude/ 갈래가 main 과 견줘 review/ 파일만 바꿨는지 (그래야 지워도 안전)."""
-    git("fetch", "-q", "--no-tags", "--depth=50", "origin", "main", cwd=repo, check=False)
-    diff = git("diff", "--name-only", f"FETCH_HEAD...{branch}", cwd=repo, check=False)
-    if diff.returncode != 0:
+    """갈래가 main 과 견줘 review/ 파일만 바꿨는지 (그래야 지워도 안전)."""
+    diff = git("diff", "--name-only", f"refs/remotes/origin/{MAIN_BRANCH}...refs/remotes/origin/{branch}", cwd=repo, check=False)
+    if branch == MAIN_BRANCH or diff.returncode != 0:
         return False
     files = [f for f in diff.stdout.split("\n") if f.strip()]
     return bool(files) and all(f.startswith(f"{REVIEW_DIR}/") for f in files)
 
 
 def pushed_reviews(repo: Path) -> set[str]:
-    names: set[str] = set()
-    for b in fetch_claude_branches(repo):
-        names |= set(branch_reviews(repo, b))
-    return names
+    return {Path(path).stem for branch in fetch_branches(repo) for path in _files(repo, branch)}
 
 
-def import_reviews(repo: Path, store: Store, cfg: Config, interests: Interests) -> list[str]:
-    """claude/ 갈래의 요약을 검사해 data 갈래로 옮긴다. → 옮긴 메일 이름들. 다 옮긴 갈래는 지운다."""
-    imported: list[str] = []
-    for branch in fetch_claude_branches(repo):
-        found = branch_reviews(repo, branch)
+def mailed(store: Store, period: Period, theme: str) -> bool:
+    """이 테마의 메일이 (요약 없이라도) 이미 나갔는지."""
+    if period.kind == "daily":
+        return store.state["daily"].get(theme, "") >= period.send_date.isoformat()
+    return store.state["periodic"].get(period.id, {}).get(theme, {}).get("mode") in ("review", "fallback")
+
+
+@dataclass
+class Arrivals:
+    """이번 실행에서 원격 갈래에서 받은 것."""
+    taken: dict[str, str] = field(default_factory=dict)         # 옮긴 요약 {메일 이름: 쓴 AI}
+    broken: list[str] = field(default_factory=list)             # 읽지 못한 답 (한 번 알리고 지움)
+    flawed: list[str] = field(default_factory=list)             # 검사를 통과하지 못한 요약 (갈래에 두고, 고쳐 올리면 다시 봄)
+    branches: dict[str, str] = field(default_factory=dict)      # 다 옮겨서 지울 갈래 {이름: 읽었을 때의 커밋}
+    files: dict[str, str] = field(default_factory=dict)         # main 에서 지울 답 {경로: 읽었을 때의 blob}
+
+
+def import_reviews(repo: Path, store: Store, cfg: Config, interests: Interests, now: dt.datetime) -> Arrivals:
+    """원격 갈래의 요약을 data 갈래의 기록으로 옮긴다. 원격에서 지우는 일은 기록을 올린 뒤에 clean_up 이 한다."""
+    got = Arrivals()
+    for branch in fetch_branches(repo):
+        found = _files(repo, branch)
         if not found:
             continue
         settled = True
-        for pid, text in found.items():
-            try:
-                period = periods.parse_id(pid)
-                data = json.loads(text)
-                if store.review(pid) == data:
+        for path, blob in found.items():
+            text = _text(repo, blob)
+            digest = hashlib.sha256(f"{path}\n{text}".encode("utf-8")).hexdigest()[:16]
+            if digest not in store.state["taken"]:
+                if not _take(store, cfg, interests, now, branch, Path(path).stem, text, got):
+                    settled = False
                     continue
-                problems, _ = validate(data, build_sections(store, cfg, interests, period, data), cfg)
-            except Exception as e:   # 모양이 어긋난 파일 하나 때문에 메일 보내기까지 멈추지 않게
-                log.warning("%s 의 review/%s.json 을 읽지 못했습니다: %s", branch, pid, e)
-                settled = False
-                continue
-            if problems:
-                log.warning("%s 의 %s 요약에 고칠 점이 있어 옮기지 않았습니다:\n  %s", branch, pid,
-                            "\n  ".join(problems[:10]))
-                settled = False
-                continue
-            store.save_review(pid, data)
-            imported.append(pid)
-            log.info("Claude 요약을 옮겼습니다: %s (%s)", pid, branch)
+                store.state["taken"][digest] = now.date().isoformat()
+            if branch == MAIN_BRANCH:
+                got.files[path] = blob
         if settled and only_reviews(repo, branch):
-            name = branch.split("/", 1)[1]
-            seen = git("rev-parse", branch, cwd=repo, check=False).stdout.strip()
-            # 읽은 뒤에 새 요약이 더 올라왔으면(일일을 먼저, 주간을 나중에 올릴 때) 지우지 않고 다음 실행에 맡긴다
-            if git("push", "-q", f"--force-with-lease=refs/heads/{name}:{seen}", "origin", f":refs/heads/{name}",
-                   cwd=repo, check=False).returncode == 0:
-                log.info("요약만 담긴 갈래를 지웠습니다: %s", name)
-    return imported
+            got.branches[branch] = git("rev-parse", f"refs/remotes/origin/{branch}", cwd=repo, check=False).stdout.strip()
+    return got
 
 
-# --------------------------------------------------------------------------- Claude 가 쓰는 명령
+def _take(store: Store, cfg: Config, interests: Interests, now: dt.datetime, branch: str, name: str, text: str,
+          got: Arrivals) -> bool:
+    """파일 하나를 기록으로 옮긴다. → 다 봤는지 (False 면 갈래에 두고 다음 실행에서 다시 본다).
+    모양이 어긋난 파일 하나 때문에 메일 보내기까지 멈추지 않게, 여기서 생긴 문제는 모두 got 에 적는다."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if branch == MAIN_BRANCH or not isinstance(data, dict) or "sections" not in data:
+        _take_answers(store, cfg, interests, now, name, text, got)
+        return True
+    try:
+        period = periods.parse_id(name)
+        if store.review(name) == data:
+            return True
+        problems, _ = validate(data, build_sections(store, cfg, interests, period, data), cfg)
+    except Exception as e:
+        problems = [f"읽지 못했습니다: {e}"]
+    if problems:
+        log.warning("%s 의 %s 요약에 고칠 점이 있어 옮기지 않았습니다:\n  %s", branch, name, "\n  ".join(problems[:10]))
+        got.flawed.append(f"{branch} 갈래의 {name} 요약에 고칠 점이 {len(problems)}개 있어 메일에 싣지 못했습니다 (예: {problems[0]})")
+        return False
+    data["by"] = str(data.get("by") or ai_name(branch))
+    _save(store, now, period, data, [s.get("theme", "") for s in data["sections"]], got)
+    return True
+
+
+def _take_answers(store: Store, cfg: Config, interests: Interests, now: dt.datetime, name: str, text: str, got: Arrivals) -> None:
+    """명령 없이 온 답 (파일 하나에 메일이 여럿일 수 있다): 너그럽게 읽고, 읽지 못하면 한 번만 알린다."""
+    try:
+        answers = answer.parse(text, name)
+    except answer.AnswerError as e:
+        got.broken.append(f"{REVIEW_DIR}/{name}.json 의 답을 메일로 옮기지 못했습니다: {e}. {TRY_AGAIN}")
+        return
+    for ans in sorted(answers, key=lambda a: _breadth(a.period)):       # 일일부터: 주간은 방금 받은 일일의 점수와 요약을 이어 쓴다
+        try:
+            _take_answer(store, cfg, interests, now, ans, got)
+        except Exception as e:
+            log.info("%s 의 답을 옮기지 못했습니다", name, exc_info=True)
+            got.broken.append(f"{ans.period or name} 의 답을 메일로 옮기지 못했습니다: {e}. {TRY_AGAIN}")
+
+
+def _take_answer(store: Store, cfg: Config, interests: Interests, now: dt.datetime, ans: answer.Answer, got: Arrivals) -> None:
+    period = periods.parse_id(ans.period)
+    before = store.review(period.id)
+    data = from_answer(ans, period, build_sections(store, cfg, interests, period, before), before, cfg)
+    if data is None and not (ans.papers or ans.topics):      # 평가할 논문이 없다는 답
+        return
+    if data is None:
+        raise answer.AnswerError("이 메일의 후보 논문에 매긴 점수가 없습니다")
+    themes = [s["theme"] for s in data["sections"] if s != section_data(before, s["theme"])]
+    if not themes:          # 이미 받은 답과 같다
+        return
+    for theme in themes:
+        if mailed(store, period, theme) and period.kind == "daily":      # 이미 보낸 날의 답: 요약본을 한 번 더 (run.send_daily_again)
+            again = store.state["daily_again"].setdefault(period.id, [])
+            again += [theme] if theme not in again else []
+        elif mailed(store, period, theme):                              # 정기 메일은 후보 메일만 나간 것처럼 되돌리면 요약본이 나간다
+            store.state["periodic"][period.id][theme]["mode"] = "fallback"
+    _save(store, now, period, data, themes, got)
+
+
+def _save(store: Store, now: dt.datetime, period: Period, data: dict, themes: list[str], got: Arrivals) -> None:
+    late = any(mailed(store, period, t) for t in themes)
+    store.save_review(period.id, data)
+    store.state["reviews"][period.id] = {"at": now.isoformat(timespec="minutes"), **({"late": True} if late else {})}
+    got.taken[period.id] = ai_name(data.get("by"))
+    log.info("%s 요약을 옮겼습니다: %s", got.taken[period.id], period.id)
+
+
+def clean_up(repo: Path, got: Arrivals) -> None:
+    """기록으로 다 옮긴 것을 원격에서 지운다. 읽은 뒤에 새로 올라온 것이 있으면(일일을 먼저, 주간을 나중에 올릴 때) 두고 다음 실행에 맡긴다."""
+    for name, seen in got.branches.items():
+        if git("push", "-q", f"--force-with-lease=refs/heads/{name}:{seen}", "origin", f":refs/heads/{name}",
+               cwd=repo, check=False).returncode == 0:
+            log.info("요약만 담긴 갈래를 지웠습니다: %s", name)
+    for attempt in range(1, 4):
+        if not got.files:
+            return
+        if attempt > 1:
+            time.sleep(3 * attempt)       # 그 사이 누가 main 을 고쳤으면 다시 받아서 지운다
+            git("fetch", "-q", "--no-tags", "origin", f"+refs/heads/{MAIN_BRANCH}:refs/remotes/origin/{MAIN_BRANCH}", cwd=repo, check=False)
+        there = _files(repo, MAIN_BRANCH)
+        gone = {path: None for path, blob in got.files.items() if there.get(path) == blob}
+        if not gone:
+            return
+        base = git("rev-parse", f"refs/remotes/origin/{MAIN_BRANCH}", cwd=repo).stdout.strip()
+        commit = commit_onto(repo, base, gone, "메일로 옮긴 요약 지움: " + ", ".join(Path(p).stem for p in gone))
+        if git("push", "-q", "origin", f"{commit}:refs/heads/{MAIN_BRANCH}", cwd=repo, check=False).returncode == 0:
+            log.info("main 에 있던 답을 기록으로 옮기고 지웠습니다: %s", ", ".join(gone))
+            return
+    log.warning("main 의 %s/ 에 있는 답을 지우지 못했습니다. 기록에는 옮겼으니 직접 지워도 됩니다.", REVIEW_DIR)
+
+
+# --------------------------------------------------------------------------- 저장소에서 일하는 AI 가 쓰는 명령
 
 
 def _status(store: Store, period: Period) -> dict:
@@ -411,18 +622,24 @@ def _status(store: Store, period: Period) -> dict:
 
 def pending(repo: Path, store: Store, cfg: Config, interests: Interests, today: dt.date,
             collecting: bool = False) -> list[tuple[Period, list[Section]]]:
+    """요약을 기다리는 메일 가운데 아직 아무도 올리지 않은 것 (waiting 참고)."""
+    return waiting(store, cfg, interests, today, skip=pushed_reviews(repo), collecting=collecting)
+
+
+def waiting(store: Store, cfg: Config, interests: Interests, today: dt.date, skip: set[str] | frozenset[str] = frozenset(),
+            collecting: bool = False, sent_too: bool = False) -> list[tuple[Period, list[Section]]]:
     """요약을 기다리는 메일, 먼저 할 것부터 (일일은 보내는 시각까지 와야 실리므로 맨 앞).
-    collecting: 오늘 논문을 곧 모을 참이면 True. 받는 날이 내일인 정기 메일은 오늘 논문까지 다루므로 모은 뒤로 미룬다."""
-    pushed = pushed_reviews(repo)
+    collecting: 오늘 논문을 곧 모을 참이면 True. 받는 날이 내일인 정기 메일은 오늘 논문까지 다루므로 모은 뒤로 미룬다.
+    sent_too: 요약 없이 이미 나간 오늘 일일 메일도 넣는다 (답이 오면 요약본을 한 번 더 보내는 ask.py 의 부탁 글에)."""
     out = []
     day = periods.daily(today)
     if cfg.daily_reviewed and store.batch(today.isoformat()) is not None \
-            and store.review(day.id) is None and day.id not in pushed:
+            and store.review(day.id) is None and day.id not in skip:
         sections = build_sections(store, cfg, interests, day)
-        if any(store.state["daily"].get(s.theme, "") < today.isoformat() for s in sections):   # 아직 안 보낸 메일이 있을 때만
+        if sent_too and sections or any(not mailed(store, day, s.theme) for s in sections):
             out.append((day, sections))
     for period in periods.recent(today, cfg, back=6, ahead=1):
-        if store.review(period.id) is not None or period.id in pushed:
+        if store.review(period.id) is not None or period.id in skip:
             continue
         if collecting and period.send_date > today:
             continue
@@ -432,6 +649,11 @@ def pending(repo: Path, store: Store, cfg: Config, interests: Interests, today: 
         if sections:
             out.append((period, sections))
     return out
+
+
+def author_names(p: Paper) -> str:
+    names = [a.short for a in p.authors]
+    return (", ".join(names[:8]) + (f" … 외 {len(names) - 8}명" if len(names) > 8 else "")) or "(없음)"
 
 
 def _full_text_line(store: Store, key: str) -> str:
@@ -470,7 +692,7 @@ def _earlier_lines(sec: Section, store: Store, p: Paper) -> list[str]:
 
 
 def describe(sec: Section, store: Store, cfg: Config) -> str:
-    """Claude 가 읽을 후보 설명."""
+    """저장소에서 일하는 AI 가 읽을 후보 설명."""
     lines = []
     head = f"## 테마: {sec.theme}" if sec.theme else "## 내 관심사"
     lines += [head, "", "[내 연구] (평가·요약의 기준)", sec.profile.research_text() or "(연구 요약이 비어 있음)", ""]
@@ -485,14 +707,12 @@ def describe(sec: Section, store: Store, cfg: Config) -> str:
     lines += ["", f"[새로 평가할 후보 {len(fresh)}편]"]
     for i, p in enumerate(fresh, 1):
         m = p.match(sec.theme)
-        names = [a.short for a in p.authors]
-        authors = ", ".join(names[:8]) + (f" … 외 {len(names) - 8}명" if len(names) > 8 else "")
         have = p.key in sec.full_text
         lines += [
             "",
             f"### {i}. {p.key}",
             f"제목: {p.title}",
-            f"저자: {authors or '(없음)'}",
+            f"저자: {author_names(p)}",
             f"출처: {p.journal or '?'} · {p.pub_date or p.index_date} · "
             + ("프리프린트 (동료심사 전)" if p.preprint else ("리뷰 논문" if p.is_review else "학술지 논문"))
             + (f" · 공개 전문 {p.pmcid}" if p.pmcid and not have else ""),

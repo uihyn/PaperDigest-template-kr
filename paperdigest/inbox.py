@@ -18,8 +18,6 @@ import logging
 import os
 import re
 import ssl
-import subprocess
-import tempfile
 import time
 from dataclasses import dataclass, field
 from email import policy
@@ -33,7 +31,7 @@ from . import interests as interests_mod
 from .edit import Edit, EditError, InterestsDoc
 from .interests import InterestsError, Profile
 from .mailer import MailError, Secrets, recipients
-from .store import StoreError
+from .store import MAIN_BRANCH, StoreError, commit_onto, git_bytes, repo_url
 
 if TYPE_CHECKING:
     from .run import Context
@@ -49,8 +47,6 @@ PER_SENDER_DAY = 20                   # 한 사람이 하루에 보낼 수 있�
 MAX_BYTES = 3_000_000                 # 이보다 큰 메일(첨부 등)은 본문을 읽지 않는다
 MAX_HEADERS = 300                     # 한 번에 살펴볼 최근 메일 수
 DETAILS_SECONDS = 20                  # '찾기' 하나에서 저자 소속·학술지 IF 를 찾는 데 쓸 최대 초
-BOT_NAME = "paper-digest"
-BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
 
@@ -281,29 +277,20 @@ def _date_of(msg: EmailMessage) -> float:
 # --------------------------------------------------------------------------- 관심사.md 고치기
 
 
-def _git(repo: Path, *args: str, data: bytes | None = None, env: dict | None = None,
-         check: bool = True) -> subprocess.CompletedProcess:
-    proc = subprocess.run(["git", "-c", "core.quotepath=off", *args], cwd=repo, input=data, capture_output=True,
-                          env={**os.environ, **(env or {})})
-    if check and proc.returncode != 0:
-        raise StoreError(f"git {' '.join(args[:2])} 실패: {proc.stderr.decode('utf-8', 'replace').strip()}")
-    return proc
-
-
 class InterestsFile:
     """main 갈래의 관심사.md. 고칠 때는 언제나 원격 main 의 최신 글을 고쳐 그 위에 커밋해 올린다
-    (Actions 가 claude/ 갈래에서 돌 때도, 그 사이 사람이 GitHub 에서 고쳤어도 main 에 맞게)."""
+    (Actions 가 다른 갈래에서 돌 때도, 그 사이 사람이 GitHub 에서 고쳤어도 main 에 맞게)."""
 
-    def __init__(self, repo: Path, push: bool = True, branch: str = "main"):
+    def __init__(self, repo: Path, push: bool = True, branch: str = MAIN_BRANCH):
         self.repo = repo
         self.push = push
         self.branch = branch
 
     def _remote(self) -> tuple[str, str]:
         ref = f"refs/remotes/origin/{self.branch}"
-        _git(self.repo, "fetch", "-q", "origin", f"+refs/heads/{self.branch}:{ref}")
-        base = _git(self.repo, "rev-parse", ref).stdout.decode().strip()
-        proc = _git(self.repo, "show", f"{base}:{INTERESTS_PATH}", check=False)
+        git_bytes(self.repo, "fetch", "-q", "origin", f"+refs/heads/{self.branch}:{ref}")
+        base = git_bytes(self.repo, "rev-parse", ref).stdout.decode().strip()
+        proc = git_bytes(self.repo, "show", f"{base}:{INTERESTS_PATH}", check=False)
         if proc.returncode != 0:
             raise StoreError(f"{self.branch} 갈래에 {INTERESTS_PATH} 이(가) 없습니다.")
         return base, proc.stdout.decode("utf-8")
@@ -316,17 +303,6 @@ class InterestsFile:
                 pass
         path = self.repo / INTERESTS_PATH
         return path.read_text(encoding="utf-8") if path.exists() else ""
-
-    def _commit(self, base: str, text: str, message: str) -> str:
-        blob = _git(self.repo, "hash-object", "-w", "--stdin", data=text.encode("utf-8")).stdout.decode().strip()
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {"GIT_INDEX_FILE": os.path.join(tmp, "index")}
-            _git(self.repo, "read-tree", base, env=env)
-            _git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},{INTERESTS_PATH}", env=env)
-            tree = _git(self.repo, "write-tree", env=env).stdout.decode().strip()
-        who = {"GIT_AUTHOR_NAME": BOT_NAME, "GIT_AUTHOR_EMAIL": BOT_EMAIL,
-               "GIT_COMMITTER_NAME": BOT_NAME, "GIT_COMMITTER_EMAIL": BOT_EMAIL}
-        return _git(self.repo, "commit-tree", tree, "-p", base, "-m", message, env=who).stdout.decode().strip()
 
     def update(self, change: Callable[[str], str], message: Callable[[], str]) -> tuple[str, bool]:
         """change(지금 글) → 새 글. 바뀌었고 읽히면 커밋해 올린다 → (새 글, 올렸는지).
@@ -347,8 +323,8 @@ class InterestsFile:
             if new == old:
                 return old, False
             interests_mod.parse(new)
-            commit = self._commit(base, new, message())
-            proc = _git(self.repo, "push", "-q", "origin", f"{commit}:refs/heads/{self.branch}", check=False)
+            commit = commit_onto(self.repo, base, {INTERESTS_PATH: new}, message())
+            proc = git_bytes(self.repo, "push", "-q", "origin", f"{commit}:refs/heads/{self.branch}", check=False)
             if proc.returncode == 0:
                 (self.repo / INTERESTS_PATH).write_text(new, encoding="utf-8")   # 이번 실행의 나머지도 새 관심사로
                 return new, True
@@ -476,11 +452,6 @@ def reply_headers(msg: EmailMessage) -> dict[str, str]:
 # --------------------------------------------------------------------------- 한 번 실행
 
 
-def _repo_url() -> str:
-    server, repo = os.environ.get("GITHUB_SERVER_URL", ""), os.environ.get("GITHUB_REPOSITORY", "")
-    return f"{server}/{repo}" if server and repo else ""
-
-
 def check(ctx: "Context", mailbox: Callable | None = None, searcher: Callable | None = None,
           ifile: InterestsFile | None = None) -> None:
     """받은편지함의 새 요청을 처리하고 답장한다. 문제가 생겨도 나머지 실행(매일 메일 등)은 막지 않는다."""
@@ -553,7 +524,7 @@ def check(ctx: "Context", mailbox: Callable | None = None, searcher: Callable | 
                 log.exception("메일 창구: 요청 처리 오류")
                 ctx.errors.append(scrub(f"메일 창구: 요청 처리 오류: {e}"))
                 out = Outcome(mailcmd.Request(), error=scrub(str(e))[:300])
-            mail = render.reply(subject, out, ctx.cfg, ctx.now, _repo_url())
+            mail = render.reply(subject, out, ctx.cfg, ctx.now, repo_url())
             mail.to = [addr]
             mail.headers.update(reply_headers(msg))
             try:

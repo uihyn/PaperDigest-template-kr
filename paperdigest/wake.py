@@ -1,8 +1,8 @@
-"""새벽에 도는 Claude 예약 작업이 '오늘 논문 모으기'가 끝나기를 기다린다 (`review collect`).
+"""새벽에 도는 AI 예약 작업이 '오늘 논문 모으기'가 끝나기를 기다린다 (`review collect`).
 
-모으기는 언제나 GitHub Actions 가 한다 (Claude 작업이 도는 곳에서는 논문 검색 서버에 닿지 않고, 기록은 한곳에서만 쓴다).
+모으기는 언제나 GitHub Actions 가 한다 (AI 작업이 도는 곳에서는 논문 검색 서버에 닿지 않기도 하고, 기록은 한곳에서만 쓴다).
 보통은 새벽 예약 실행이 이미 모아 두었지만 GitHub 예약 실행은 몇 시간씩 늦기도 해서, 아직이면 Actions 를 깨우고 기다린다.
-깨우기는 GitHub 명령줄 도구 gh 로 한다 (Claude 클라우드 작업에는 저장소에 맞춰 이미 연결되어 있다).
+깨우기는 GitHub 명령줄 도구 gh 로 한다 (Claude 클라우드 작업에는 저장소에 맞춰 이미 연결되어 있다. gh 가 없으면 깨우지 않고 새벽 예약 실행에 맡긴다).
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ def collecting(store: Store, cfg: Config, now: dt.datetime) -> bool:
 
 
 def slug(repo: Path) -> str:
-    """원격 주소에서 '주인/저장소' (https, ssh, Claude 클라우드의 중계 주소 모두 끝 두 마디)."""
+    """원격 주소에서 '주인/저장소' (https, ssh, 클라우드 작업의 중계 주소 모두 끝 두 마디)."""
     url = git("remote", "get-url", "origin", cwd=repo, check=False).stdout.strip()
     m = re.search(r"([\w.-]+)[/:]([\w.-]+?)(?:\.git)?/?$", url)
     if not m:
@@ -67,7 +67,7 @@ def gh_api(*args: str) -> str:
 
 def collect(repo: Path, cfg: Config, now: dt.datetime, api: Callable[..., str] = gh_api,
             sleep: Callable[[float], None] = time.sleep, timer: Callable[[], float] = time.monotonic) -> str:
-    """오늘 논문이 준비될 때까지 (최대 WAIT 초) 기다린다. → Claude 에게 보일 한두 줄."""
+    """오늘 논문이 준비될 때까지 (최대 WAIT 초) 기다린다. → 요약하는 AI 에게 보일 한두 줄."""
     start, end = window(cfg, now)
     go = "이제 `python3 -m paperdigest review pending` 을 실행하세요."
     if not start <= now < end:

@@ -380,7 +380,7 @@ HELP_ITEMS = [
     ("묶음: 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)", "같은 뜻의 말을 이름 붙여 한 줄로 (메일에서 그 이름으로 묶임)"),
     ("저자: Craig C. Mello, Julie M. Claycomb", "주목 저자 더하기 (이름을 온전히 적으면 동명이인을 거름)"),
     ("주제: piRNA biogenesis and loading", "연구 주제 더하기 (한 줄에 하나)"),
-    ("주장: piRNAs recognize targets through imperfect base-pairing", "연구 주장·가설 더하기 (관심사 점수와 Claude 평가 기준이 됨)"),
+    ("주장: piRNAs recognize targets through imperfect base-pairing", "연구 주장·가설 더하기 (관심사 점수와 AI 평가 기준이 됨)"),
     ("제외: cancer, tumor (예외: germline)", "이 말이 있는 논문 빼기 ((예외: …) 가 같이 있으면 빼지 않음)"),
     ("빼기: PIWI, Craig C. Mello", "관심사에서 지우기 ('키워드 빼기:' 처럼 칸을 정해도 됨)"),
     ("찾기: piRNA, aging", "관심사는 그대로 두고 지금 찾아보기 (쉼표로 나눈 말이 모두 들어간 논문)"),

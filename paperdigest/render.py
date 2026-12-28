@@ -7,7 +7,7 @@ import html
 import re
 from dataclasses import dataclass, field
 
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Iterable
 
 from . import affiliation, impact
 from .abstract import abstract_view
@@ -22,6 +22,7 @@ from .periods import DAILY_MAIL, Period, korean_date
 from .review import related_floor
 
 if TYPE_CHECKING:
+    from .ask import Ask
     from .inbox import Outcome
     from .lookup import Found
 
@@ -205,7 +206,7 @@ def impact_note(papers: list[Paper], day: dt.date) -> str:
         bits.append("'추정 IF'는 공식 값을 확인하지 못한 학술지를 인용 수(OpenAlex)로 어림한 것 (대개 25% 안에서 맞음)")
     note = f"<br><b>IF</b> · {'. '.join(bits)}" if bits else ""
     if years and impact.outdated(years[-1], day):
-        note += f". 새 IF 가 나왔으니 Claude 에게 '{impact.TABLE_FILE} 를 올해 IF 로 고쳐 줘' 라고 해 보세요"
+        note += f". 새 IF 가 나왔으니 AI 에게 '{impact.TABLE_FILE} 를 올해 IF 로 고쳐 줘' 라고 해 보세요"
     return note
 
 
@@ -291,10 +292,10 @@ def _number(n: int) -> str:
 def extract_card(p: Paper, theme: str, matcher: Matcher, marks: list[re.Pattern[str]] | None = None,
                  n: int = 0, review: dict | None = None) -> str:
     """매일 메일 카드: 초록에서 고른 결론·배경·주요 결과 (AI 요약 아님). 관심사 키워드·주목 저자는 굵게.
-    review 는 Claude 가 점수만 매기고 요약하지 않은 논문일 때 {"score", "reason"}."""
+    review 는 AI 가 점수만 매기고 요약하지 않은 논문일 때 {"score", "reason", "by"}."""
     m = p.match(theme)
     marks = matcher.marks(p) if marks is None else marks
-    score = score_pill(review["score"]) if review else pill(f"관심사 점수 {score_text(m.score)}", "#f1f3f5", "#374151")
+    score = score_pill(review["score"], review["by"]) if review else pill(f"관심사 점수 {score_text(m.score)}", "#f1f3f5", "#374151")
     inner = _number(n) + score + _common_pills(p, theme)
     inner += _title_block(p, matcher.author_hits(p), marks)
     v = abstract_view(p.abstract, relevance=matcher.mentions)
@@ -323,18 +324,19 @@ def _reason_line(reason: str, marks: list[re.Pattern[str]]) -> str:
             f'{marked(reason, marks)}</div>')
 
 
-def score_pill(score: int) -> str:
+def score_pill(score: int, by: str) -> str:
+    """'ChatGPT 8/10': 평가한 AI 의 이름과 점수."""
     if score >= 9:
-        return pill(f"Claude {score}/10", "#dcfce7", "#166534")
+        return pill(f"{by} {score}/10", "#dcfce7", "#166534")
     if score >= 7:
-        return pill(f"Claude {score}/10", "#dbeafe", "#1e40af")
-    return pill(f"Claude {score}/10", "#f1f3f5", "#4b5563")
+        return pill(f"{by} {score}/10", "#dbeafe", "#1e40af")
+    return pill(f"{by} {score}/10", "#f1f3f5", "#4b5563")
 
 
-def summary_card(p: Paper, theme: str, matcher: Matcher, n: int, score: int, reason: str, summary: dict) -> str:
-    """Claude 요약 카드: 핵심 결론·주요 결과·내 연구와의 관련성."""
+def summary_card(p: Paper, theme: str, matcher: Matcher, n: int, score: int, reason: str, summary: dict, by: str) -> str:
+    """AI 요약 카드: 핵심 결론·주요 결과·내 연구와의 관련성."""
     marks = matcher.marks(p)
-    inner = (_number(n) + score_pill(score) + _common_pills(p, theme)
+    inner = (_number(n) + score_pill(score, by) + _common_pills(p, theme)
              + _title_block(p, matcher.author_hits(p), marks))
     conclusions = summary.get("conclusions") or []
     if len(conclusions) == 1:
@@ -354,8 +356,8 @@ def summary_card(p: Paper, theme: str, matcher: Matcher, n: int, score: int, rea
                   f'내 연구와의 관련성</div>{rel}</div>')
     if reason:
         inner += _reason_line(reason, marks)
-    basis = "전문 (Claude 요약)" if summary.get("basis") == "full_text" else \
-        "초록 (Claude 요약)" if p.abstract else "제목만 (공개된 초록·전문 없음)"
+    basis = f"전문 ({by} 요약)" if summary.get("basis") == "full_text" else \
+        f"초록 ({by} 요약)" if p.abstract else "제목만 (공개된 초록·전문 없음)"
     return _card_shell(inner + links_html(p, basis))
 
 
@@ -385,7 +387,7 @@ def _keyword_groups(papers: list[Paper], theme: str, cfg: Config) -> tuple[list[
 
 
 def _review_groups(papers: list[Paper], reviews: dict[str, dict], theme: str, cfg: Config) -> tuple[list[Group], list[Paper]]:
-    """Claude 가 평가한 날: 꼭 볼 논문 → 관련 논문 → 주목 저자의 다른 논문 → 아직 평가 전인 논문. 나머지는 제목만."""
+    """AI 가 평가한 날: 꼭 볼 논문 → 관련 논문 → 주목 저자의 다른 논문 → 아직 평가 전인 논문. 나머지는 제목만."""
     names = [("⭐", "꼭 볼 논문"), ("📌", "관련 논문"), ("👤", "주목 저자의 다른 논문"), ("", "아직 평가 전인 논문")]
 
     def place(p: Paper) -> int:
@@ -404,9 +406,11 @@ def _review_groups(papers: list[Paper], reviews: dict[str, dict], theme: str, cf
 
 
 def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next_review: str = "",
-          test: bool = False, late: str = "", reviews: dict[str, dict] | None = None, missing: bool = False) -> Mail:
-    """reviews: Claude 평가 {논문 key: {"score", "reason", "summary"}} (review.daily_results). 비면 초록에서 고른 문장으로.
-    missing: 늘 오던 Claude 요약이 오늘은 제시간에 오지 않았음 (까닭을 한 줄 적는다)."""
+          test: bool = False, late: str = "", reviews: dict[str, dict] | None = None, missing: str = "",
+          again: bool = False, ask: Ask | None = None) -> Mail:
+    """reviews: AI 평가 {논문 key: {"score", "reason", "summary", "by"}} (review.daily_results). 비면 초록에서 고른 문장으로.
+    missing: 늘 오던 요약이 오늘은 제시간에 오지 않은 AI 의 이름 (까닭을 한 줄 적는다).
+    again: 요약 없이 먼저 보낸 메일의 요약본. ask: 요약 없이 나갈 때 붙이는, 채팅에 올리면 요약을 받는 파일."""
     theme = profile.name
     matcher = Matcher(profile)
     papers = sorted(papers, key=lambda p: (-p.match(theme).score, p.key))
@@ -414,13 +418,16 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     groups, rest = _review_groups(papers, reviews, theme, cfg) if reviews else _keyword_groups(papers, theme, cfg)
     cards = [p for _, _, ps in groups for p in ps]
     n = len(papers)
-    subject = subject_line(DAILY_MAIL, n, korean_date(day, False), theme, test)
+    who = _names(r["by"] for r in reviews.values())
+    subject = subject_line(f"{DAILY_MAIL} 요약본" if again else DAILY_MAIL, n, korean_date(day, False), theme, test)
     rows: list[str] = []
     if test:
         rows.append(notice(f"<b>시험 메일입니다.</b> 지난 {cfg.first_run_days}일 동안 들어온 논문으로 만들었고, 실행 기록에는 "
                            "남지 않습니다. 이렇게 매일 아침 새 논문이 옵니다.", "yellow"))
     if late:
         rows.append(notice(esc(late), "yellow"))
+    if again:
+        rows.append(notice(f"요약 없이 먼저 보낸 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(who)} 의 답을 옮겨 담았습니다."))
 
     if len(cards) >= 4:
         toc, k = [], 0
@@ -439,7 +446,7 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
         for p in ps:
             number += 1
             r = reviews.get(p.key)
-            rows.append(summary_card(p, theme, matcher, number, r["score"], r["reason"], r["summary"])
+            rows.append(summary_card(p, theme, matcher, number, r["score"], r["reason"], r["summary"], r["by"])
                         if r and r.get("summary") else
                         extract_card(p, theme, matcher, n=number if reviews else 0, review=r))
     if rest:
@@ -458,31 +465,68 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
         rows.append(box("", '<div style="font-size:14.5px;line-height:1.7;color:#4b5563;">새로 들어온 관심 논문이 '
                             '없었습니다.</div>'))
     if reviews:
-        about = "점수·결론·관련성은 Claude 가 내 연구 요약과 주장을 기준으로 쓴 것입니다. 중요한 내용은 원문으로 확인하세요."
+        about = f"점수·결론·관련성은 {esc(who)} 가 내 연구 요약과 주장을 기준으로 쓴 것입니다. 중요한 내용은 원문으로 확인하세요."
         tail = (f" 한 주의 꼭 볼 논문은 {esc(next_review)} 메일에서 모두 견줘 다시 고릅니다." if next_review else "")
     else:
-        about = ("오늘은 Claude 요약이 제시간에 오지 않아, " if missing else "") + \
+        about = (f"오늘은 {esc(missing)} 요약이 제시간에 오지 않아, " if missing else "") + \
             "카드의 결론·배경·주요 결과는 초록에서 문장을 그대로 고른 것입니다 (AI 요약 아님)."
-        tail = (f" 이 가운데 꼭 볼 논문은 {esc(next_review)} 메일에서 Claude 가 골라 요약합니다." if next_review else "")
+        tail = ("" if not next_review else f" 이 가운데 꼭 볼 논문은 {esc(next_review)} 메일에서 {esc(missing)} 가 골라 요약합니다."
+                if missing else f" 한 주의 논문은 {esc(next_review)} 메일에서 다시 추려 보냅니다.")
     rows.append(notice(about + tail))
+    if ask:
+        rows.append(ask_box(ask))
     sub = f"새로 들어온 관심 논문 <b style=\"color:#111827;\">{n}편</b>"
     if reviews:
         must = sum(1 for r in reviews.values() if r["score"] >= cfg.must_read_score)
         sub += f" · 꼭 볼 논문 {must}편" if must else " · 꼭 볼 논문 없음"
-        sub += " · Claude 평가가 높은 순" if n > 1 else ""
+        sub += f" · {esc(who)} 평가가 높은 순" if n > 1 else ""
     elif n > 1:
         sub += " · 관심사 점수(20점 만점)가 높은 순"
     footer = "<b>출처</b> · Europe PMC (PubMed 학술지 논문, bioRxiv 등 프리프린트), 프리프린트 저자 소속은 Crossref"
     if reviews:
-        footer += f"<br><b>평가·요약</b> · Claude (구독 예약 작업) · 10점 만점, {cfg.must_read_score}점 이상이 꼭 볼 논문"
+        footer += f"<br><b>평가·요약</b> · {esc(who)} · 10점 만점, {cfg.must_read_score}점 이상이 꼭 볼 논문"
     footer += impact_note(papers, day)
     pre = " / ".join(_headline(p, reviews.get(p.key)) for p in cards[:3])
     html_out = page(subject, f"{korean_date(day)} · {DAILY_MAIL}", f"새 논문 {n}편", sub, rows, footer, theme, pre)
-    return Mail(subject, html_out, _daily_text(subject, cards + rest, theme, test, late, reviews))
+    return Mail(subject, html_out, _daily_text(subject, cards + rest, theme, test, late, reviews) + _ask_text(ask), _attached(ask))
+
+
+def _names(names: Iterable[str]) -> str:
+    """평가한 AI 의 이름 (며칠 치를 모아 보내는 날에는 여럿일 수 있다): 'Claude·ChatGPT'."""
+    return "·".join(dict.fromkeys(names))
+
+
+def ask_box(ask: Ask) -> str:
+    """요약 없이 나가는 메일의 맨 아래: 첨부 파일을 아무 AI 채팅에나 올려 요약을 받고, 메일로도 옮기는 법."""
+    def said(text: str) -> str:
+        return (f'<div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;margin:6px 0;'
+                f'font-weight:700;color:#111827;">{esc(text)}</div>')
+
+    inner = (f'<div style="margin:0;">① 첨부 파일 <b>{esc(ask.name)}</b> 을 ChatGPT, Gemini, Claude 가운데 쓰는 AI 의 새 채팅에 올리고 '
+             f'이렇게 보내세요. 무료 요금제로도 됩니다.</div>{said(ask.say)}'
+             '<div>논문마다 점수, 핵심 결론, 주요 결과, 내 연구와의 관련성, 평가를 그 자리에서 볼 수 있습니다.</div>')
+    if ask.paste_url:
+        inner += ('<div style="margin-top:12px;">② (선택) 메일로도 받으려면 같은 채팅에 이어서 이렇게 보내세요.</div>'
+                  f'{said(ask.say_mail)}<div>나온 상자를 통째로 복사해 <a href="{esc(ask.paste_url)}" style="color:#2563eb;">GitHub 의 '
+                  '이 화면</a>에 붙여 넣고, 오른쪽 위 <b>Commit changes…</b> 를 눌러 저장하면 몇 분 뒤 요약본 메일이 옵니다 '
+                  '(저장소 주인만 됩니다).</div>')
+    return box("AI 요약 받기", f'<div style="font-size:14px;line-height:1.65;color:#374151;">{inner}</div>')
+
+
+def _ask_text(ask: Ask | None) -> str:
+    if not ask:
+        return ""
+    return (f"\n\nAI 요약 받기: 첨부 파일 {ask.name} 을 ChatGPT, Gemini, Claude 채팅에 올리고 '{ask.say}' 라고 보내세요."
+            + (f" 메일로도 받으려면 이어서 '{ask.say_mail}' 라고 보내고, 나온 상자를 {ask.paste_url} 에 붙여 넣어 저장하세요."
+               if ask.paste_url else ""))
+
+
+def _attached(ask: Ask | None) -> list[tuple[str, bytes, str]]:
+    return [(ask.name, ask.text.encode("utf-8"), "text/plain")] if ask else []
 
 
 def _headline(p: Paper, review: dict | None) -> str:
-    """받은편지함 미리보기에 보일 한 마디: Claude 가 쓴 첫 결론, 없으면 제목."""
+    """받은편지함 미리보기에 보일 한 마디: AI 가 쓴 첫 결론, 없으면 제목."""
     conclusions = ((review or {}).get("summary") or {}).get("conclusions")
     return conclusions[0] if conclusions else p.title
 
@@ -497,7 +541,7 @@ def _daily_text(subject: str, papers: list[Paper], theme: str, test: bool, late:
         m = p.match(theme)
         r = reviews.get(p.key)
         lines += [f"{i}. {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · "
-                  + (f"Claude {r['score']}/10" if r else f"관심사 점수 {score_text(m.score)}")
+                  + (f"{r['by']} {r['score']}/10" if r else f"관심사 점수 {score_text(m.score)}")
                   + (f" · 주목 저자 {', '.join(m.noted)}" if m.noted else ""), f"   {p.url}"]
         lines += _summary_text((r or {}).get("summary") or {})
         if r and not r.get("summary"):
@@ -519,15 +563,15 @@ def _summary_text(summary: dict) -> list[str]:
 
 
 def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Paper], review_sec: dict | None,
-             picks: list[str], late: bool = False, test: bool = False) -> Mail:
-    """review_sec 이 있으면 Claude 요약 메일, 없으면 관심사 점수로 고른 후보 메일 (+ Claude 채팅용 첨부)."""
+             picks: list[str], late: bool = False, test: bool = False, by: str = "", ask: Ask | None = None) -> Mail:
+    """review_sec 이 있으면 AI 요약 메일(by 가 쓴 것), 없으면 관심사 점수로 고른 후보 메일.
+    후보 메일에서 by 는 저녁까지 기다린 AI 의 이름 (기다린 AI 가 없으면 ""), ask 는 채팅에 올리면 요약을 받는 첨부 파일."""
     theme = profile.name
     matcher = Matcher(profile)
     by_key = {p.key: p for p in candidates}
     rule = cfg.period(period.kind)
     kicker = f"{korean_date(period.send_date)} · {period.mail_name}"
     rows: list[str] = []
-    attachments: list[tuple[str, bytes, str]] = []
 
     if review_sec is not None:
         scores = {k: v for k, v in (review_sec.get("scores") or {}).items() if isinstance(v, dict)}
@@ -535,9 +579,9 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
         chosen = [by_key[k] for k in picks if k in by_key]
         subject = subject_line(period.mail_name, len(chosen), period.short_label, theme, test)
         heading = f"{period.title} 꼭 볼 논문 {len(chosen)}편" if chosen else f"{period.title} 꼭 볼 논문 없음"
-        sub = f"{esc(period.range_label)} 관심 논문 {len(candidates)}편을 Claude 가 평가해 골랐습니다."
+        sub = f"{esc(period.range_label)} 관심 논문 {len(candidates)}편을 {esc(by)} 가 평가해 골랐습니다."
         if late:
-            rows.append(notice("Claude 요약이 늦게 도착해 후보 메일을 먼저 보냈던 정기 메일의 <b>요약본</b>입니다."))
+            rows.append(notice(f"후보 메일로 먼저 보낸 정기 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(by)} 요약을 담았습니다."))
         number = {p.key: i for i, p in enumerate(chosen, 1)}
         topics = review_sec.get("topics") or []
         if topics:
@@ -560,7 +604,7 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
             for i, p in enumerate(chosen, 1):
                 s = scores.get(p.key, {})
                 rows.append(summary_card(p, theme, matcher, i, int(s.get("score", 0)), str(s.get("reason", "")),
-                                         summaries.get(p.key) or {}))
+                                         summaries.get(p.key) or {}, by))
         else:
             rows.append(box("", '<div style="font-size:14.5px;line-height:1.7;color:#4b5563;">이번에는 기준을 넘는 '
                                 '꼭 볼 논문이 없었습니다. 아래 평가 목록을 참고하세요.</div>'))
@@ -576,7 +620,7 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                     journal_html(p) + (f" · {esc(s.get('reason'))}" if s.get("reason") else "")
                 items.append((p.title, p.url, extra))
             rows.append(box(f"함께 평가한 논문 {len(rest)}편", title_list(items)))
-        footer = (f"<b>평가·요약</b> · Claude (구독 예약 작업) · {cfg.must_read_score}점 이상 {rule.count_label}. "
+        footer = (f"<b>평가·요약</b> · {esc(by)} · {cfg.must_read_score}점 이상 {rule.count_label}. "
                   "AI 가 쓴 요약이니 중요한 내용은 원문으로 확인하세요.")
     else:
         ranked = sorted(candidates, key=lambda p: (-p.match(theme).score, p.key))
@@ -585,9 +629,10 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
         subject = subject_line(f"{period.mail_name} 후보", len(chosen), period.short_label, theme, test)
         heading = f"{period.title} 관심 논문 상위 {len(chosen)}편"
         sub = f"{esc(period.range_label)} 관심 논문 {len(candidates)}편 가운데 관심사 점수가 높은 순입니다."
-        rows.append(notice(f"Claude 요약이 {cfg.wait_until.strftime('%H:%M')}까지 오지 않아 관심사 점수로 고른 후보를 먼저 "
-                           "보냅니다. 요약이 나중에 오면 요약 메일을 한 번 더 보냅니다. 기다리지 않으려면 첨부 파일을 Claude "
-                           "채팅에 올려 맨 아래 요청문으로 정리를 받으세요.", "yellow"))
+        rows.append(notice((f"{esc(by)} 요약이 {cfg.wait_until.strftime('%H:%M')}까지 오지 않아 관심사 점수로 고른 후보를 먼저 보냅니다. "
+                            "요약이 나중에 오면 요약 메일을 한 번 더 보냅니다." if by else
+                            "AI 요약 없이 관심사 점수로 고른 후보입니다.")
+                           + (" 맨 아래 'AI 요약 받기'대로 하면 채팅으로 바로 요약을 받을 수 있습니다." if ask else ""), "yellow"))
         rows.append(section_head("후보 논문", len(chosen)))
         rows.extend(extract_card(p, theme, matcher) for p in chosen)
         rest = ranked[len(chosen):]
@@ -595,23 +640,15 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
             items = [(p.title, p.url, f"{journal_html(p)} · 관심사 점수 {score_text(p.match(theme).score)}")
                      for p in rest[:40]]
             rows.append(box(f"다음 순위 후보 {len(rest)}편", title_list(items)))
-        fname = f"papers-for-claude-{period.id}.txt"
-        prompt = chat_prompt(period, cfg, fname)
-        attachments.append((fname, chat_file(period, profile, ranked[:40], cfg).encode("utf-8"), "text/plain"))
-        rows.append(box("Claude 채팅으로 정리하기",
-                        f'<div style="font-size:13.5px;color:#4b5563;line-height:1.65;margin:0 0 10px;">① 첨부 파일 '
-                        f'<b>{esc(fname)}</b> 을 Claude 채팅에 올리고 ② 아래 요청문을 복사해 붙여 넣으세요. 무료 Claude 로도 '
-                        f'됩니다.</div><div style="background:#f9fafb;border:1px solid #e5e7eb;border-radius:10px;'
-                        f'padding:12px 14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;'
-                        f'line-height:1.6;white-space:pre-wrap;word-break:break-word;color:#111827;">'
-                        f'{esc(prompt)}</div>'))
+        if ask:
+            rows.append(ask_box(ask))
         footer = ("<b>고른 기준</b> · 관심사 점수 (20점 만점: 키워드 10 · 주목 저자 5 · 연구 요약과 겹치는 정도 5). "
-                  "Claude 요약 전입니다.")
+                  "AI 평가 전입니다.")
     footer += impact_note(candidates, period.send_date)
     pre = " / ".join(p.title for p in chosen[:3])
     html_out = page(subject, kicker, heading, sub, rows, footer, theme, pre)
-    text = _periodic_text(subject, chosen, candidates, review_sec)
-    return Mail(subject, html_out, text, attachments)
+    text = _periodic_text(subject, chosen, candidates, review_sec) + _ask_text(ask)
+    return Mail(subject, html_out, text, _attached(ask))
 
 
 def _periodic_text(subject: str, chosen: list[Paper], candidates: list[Paper], review_sec: dict | None) -> str:
@@ -621,30 +658,6 @@ def _periodic_text(subject: str, chosen: list[Paper], candidates: list[Paper], r
         lines += [f"#{i} {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · {p.url}",
                   *_summary_text(summaries.get(p.key) or {}), ""]
     lines.append(f"(관심 논문 {len(candidates)}편 중)")
-    return "\n".join(lines)
-
-
-def chat_prompt(period: Period, cfg: Config, fname: str) -> str:
-    rule = cfg.period(period.kind)
-    return (f"첨부한 {fname} 은 내 연구 관심사와 {period.title}({period.range_label}) 후보 논문이야.\n"
-            f"1) 파일의 [내 연구]를 기준으로 후보마다 0~10점과 한 줄 이유를 매겨 줘 (학술지 IF 와 저자 소속은 점수에 넣지 마).\n"
-            f"2) {cfg.must_read_score}점 이상에서 꼭 볼 논문 {rule.count_label}을 점수 순으로 골라 줘 "
-            f"(모자라면 다음 점수 순으로 채우고 그렇다고 밝혀 줘).\n"
-            "3) 꼭 볼 논문마다 한국어로: 논문 정보(저자와 소속·학술지와 IF·날짜·DOI), 핵심 결론 1~3개, 주요 결과 5개, "
-            "내 연구와의 관련성 1~2개. 유전자·단백질 이름은 원문 표기 그대로.\n"
-            "4) 마지막에 이 기간의 핵심 주제 2~4개를 한두 문장씩 정리해 줘.\n"
-            "PubMed 커넥터가 있으면 공개 전문도 읽고, 근거에 없는 수치는 지어내지 마.")
-
-
-def chat_file(period: Period, profile: Profile, papers: list[Paper], cfg: Config) -> str:
-    lines = [f"# {period.name} 후보 논문 · {period.range_label}", "", "[내 연구]", profile.research_text(), "",
-             f"[후보 {len(papers)}편] (관심사 점수 높은 순)", ""]
-    for i, p in enumerate(papers, 1):
-        lines += [f"## P{i}. {p.title}", *authors_text(p),
-                  f"출처: {journal_text(p)} · {p.pub_date}" + (" · 프리프린트(동료심사 전)" if p.preprint else ""),
-                  f"링크: {p.url}",
-                  f"관심사 점수: {score_text(p.match(profile.name).score)} ({', '.join(p.match(profile.name).labels)})",
-                  "초록:", p.abstract or "(없음)", ""]
     return "\n".join(lines)
 
 
