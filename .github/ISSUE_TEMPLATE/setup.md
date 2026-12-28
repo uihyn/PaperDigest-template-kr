@@ -88,6 +88,12 @@ title: 논문 메일 설정
 
 </details>
 
+<details><summary>저장하는 곳을 그림으로 보기</summary>
+
+[그림 열기](../blob/main/docs/그림/저장하기.svg)
+
+</details>
+
 ✅ [`관심사.md`](../blob/main/관심사.md) 에 내 연구가 보이면 다음 단계로 갑니다. 나중에 언제든 고칠 수 있습니다.
 
 <details><summary>막히면</summary>
@@ -150,6 +156,12 @@ title: 논문 메일 설정
 - [ ] [새 비밀값 열기](../settings/secrets/actions/new): **Name** 에 `SMTP_USER`, **Secret** 에 4단계에서 고른 **보내는 Gmail 주소**를 넣고 **Add secret** 을 누릅니다.
 - [ ] [새 비밀값 열기](../settings/secrets/actions/new): **Name** 에 `SMTP_PASSWORD`, **Secret** 에 4단계의 **16자리 앱 비밀번호**를 넣고 **Add secret** 을 누릅니다.
 
+<details><summary>넣는 곳을 그림으로 보기</summary>
+
+[그림 열기](../blob/main/docs/그림/비밀값-넣기.svg)
+
+</details>
+
 ✅ 목록에 `DIGEST_TO`, `SMTP_PASSWORD`, `SMTP_USER` 세 개가 보이면 다음 단계로 갑니다.
 
 > [!WARNING]
@@ -171,7 +183,13 @@ title: 논문 메일 설정
 - [ ] 잠시 뒤 목록 맨 위에 생긴 **논문 메일**을 누르고, 초록 체크가 될 때까지 기다립니다 (3~5분).
 - [ ] 화면 아래쪽 결과에서 비밀값 세 개가 모두 `있음` 인지 봅니다.
 
-그 아래에 지난 7일 논문 목록이 있습니다. **내 관심사와 맞나요?**
+<details><summary>누르는 곳을 그림으로 보기</summary>
+
+[그림 열기](../blob/main/docs/그림/실행하기.svg)
+
+</details>
+
+결과의 비밀값 아래에는 지난 7일 논문 목록이 있습니다. **내 관심사와 맞나요?**
 
 <details><summary>👉 <b>맞아요</b></summary>
 
