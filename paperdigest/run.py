@@ -73,6 +73,7 @@ class Context:
     affiliations: Callable = details.fill_affiliations
     approximate: Callable[[list[str]], float | None] = impact.approximate
     sender: Callable = mailer.send
+    login: Callable = mailer.check_login
     sleep: Callable[[float], None] = time.sleep
     timer: Callable[[], float] = time.monotonic
     mailbox: Callable | None = None        # 메일 창구 받은편지함 (시험용으로 바꿔 끼움)
@@ -82,6 +83,8 @@ class Context:
     warnings: list[str] = field(default_factory=list)   # 실패는 아니지만 알릴 것 (다음 실행에서 알아서 다시 함)
     errors: list[str] = field(default_factory=list)
     mail_off: bool = False                 # 메일 비밀값이 없으면 보내지 않고 모으기만 한다
+    sent: int = 0                          # 이번 실행에서 보낸 메일 수
+    problems: list[str] = field(default_factory=list)   # 메일이 못 나간 까닭의 이름: login, mail, search, secrets
 
     def __post_init__(self) -> None:
         self._t0 = self.timer()
@@ -188,8 +191,10 @@ def send_mail(ctx: Context, mail: render.Mail) -> bool:
         ctx.sender(mail, ctx.secrets, ctx.cfg)
     except MailError as e:
         ctx.errors.append(f"{mail.subject}: {e}")
+        ctx.problems.append(e.code)
         log.error("✘ %s", e)
         return False
+    ctx.sent += 1
     ctx.note(say(f"보냄: {mail.subject}", f"Sent: {mail.subject}"))
     return True
 
@@ -431,6 +436,7 @@ def collect_failed(ctx: Context, e: europepmc.SourceError, force: bool) -> None:
     검색 서버 장애는 보통 몇 시간 안에 풀리고 따로 할 일도 없으므로 ⚠ 경고만 남긴다 (실행은 초록 체크).
     하루(DOWN_ALARM) 넘게 계속 안 될 때만 하루 한 번 실패(빨간 X)로 알린다."""
     st = ctx.store.state
+    ctx.problems.append("search")
     if not e.transient:
         ctx.errors.append(say(f"모으기 실패: {e}", f"Collecting failed: {e}"))
         return
@@ -538,24 +544,44 @@ def tick(ctx: Context, force: bool = False) -> None:
     if has_batch and (force or ctx.now >= send_at):
         send_daily(ctx)
     send_daily_again(ctx)
+    if force:
+        leave_result(ctx)
     if has_batch and not prepared:
         prepare_fulltext(ctx)
     send_periodic(ctx, force)
 
 
+def leave_result(ctx: Context) -> None:
+    """'지금 보내기'가 어떻게 되었는지 곧바로 기록에 올린다. 설치 페이지(docs/setup)가 이것을 읽고 다음에 할 일을 알려 준다.
+    못 보낸 까닭은 이름만 적는다 (오류 글에는 메일 주소가 들어 있을 수 있음)."""
+    batch = ctx.store.batch(ctx.today.isoformat()) or {}
+    ctx.store.state["last"] = {"run": os.environ.get("GITHUB_RUN_ID", ""), "sent": ctx.sent, "found": batch.get("kept", 0),
+                               "problems": sorted(set(ctx.problems))}
+    ctx.commit(say("지금 보내기 결과", "Result of Send now"))
+
+
 def run_once(repo: Path, cfg: Config, interests: Interests, secrets: Secrets, now: dt.datetime,
              force: bool = False, **overrides) -> Context:
-    """Actions 한 번 실행: data 갈래 열기 → AI 요약 옮기기 → tick → 기록 올리기."""
+    """Actions 한 번 실행: data 갈래 열기 → AI 요약 옮기기 → tick → 기록 올리기. force 는 '지금 보내기'."""
     store = Store(open_data(repo, create=True), now.date())
     ctx = Context(repo=repo, cfg=cfg, interests=interests, store=store, secrets=secrets, now=now, **overrides)
     take_reviews(ctx)
     if not secrets.ready:
         ctx.mail_off = True
+        ctx.problems.append("secrets")
         ctx.errors.append(say("메일 비밀값이 없어 메일을 보내지 못했습니다: ",
                               "No mail was sent, because mail secrets are missing: ") + ", ".join(secrets.missing())
                           + say(" (저장소 Settings → Secrets and variables → Actions 에 넣으세요. 논문 모으기는 계속합니다)",
                                 " (add them in the repository: Settings → Secrets and variables → Actions. Collecting papers "
                                 "goes on)"))
+    elif force:                 # 기다리는 사람이 있으니, 앱 비밀번호가 틀렸으면 몇 분 모으기 전에 바로 알린다
+        try:
+            ctx.login(secrets, cfg)
+        except MailError as e:
+            ctx.errors.append(str(e))
+            ctx.problems.append(e.code)
+            leave_result(ctx)
+            return ctx
     try:
         inbox.check(ctx, mailbox=ctx.mailbox, searcher=ctx.searcher)
     except Exception as e:   # 메일 창구에 문제가 있어도 매일·정기 메일은 보낸다

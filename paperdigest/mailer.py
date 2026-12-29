@@ -18,13 +18,17 @@ _EMAIL = re.compile(r"^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$")
 
 
 class MailError(RuntimeError):
-    pass
+    code = "mail"           # 실행 기록에 남기는 까닭 (글에는 주소가 있을 수 있어 이름만 남긴다. run.leave_result)
 
 
-def _login_failed() -> MailError:
-    return MailError(say("메일 로그인 실패: SMTP_PASSWORD 가 보내는 계정(SMTP_USER)의 앱 비밀번호인지, 그 계정의 2단계 인증이 켜져 있는지 확인하세요.",
-                         "Mail sign-in failed. Check that SMTP_PASSWORD is an app password of the sending account (SMTP_USER) "
-                         "and that 2-Step Verification is on for that account."))
+class LoginError(MailError):
+    code = "login"
+
+
+def _login_failed() -> LoginError:
+    return LoginError(say("메일 로그인 실패: SMTP_PASSWORD 가 보내는 계정(SMTP_USER)의 앱 비밀번호인지, 그 계정의 2단계 인증이 켜져 있는지 확인하세요.",
+                          "Mail sign-in failed. Check that SMTP_PASSWORD is an app password of the sending account (SMTP_USER) "
+                          "and that 2-Step Verification is on for that account."))
 
 
 @dataclass
@@ -116,7 +120,7 @@ def send(mail: Mail, sec: Secrets, cfg: Config) -> None:
 
 
 def check_login(sec: Secrets, cfg: Config) -> None:
-    """점검: 메일은 보내지 않고, 보내는 계정으로 로그인되는지만 본다. 안 되면 MailError."""
+    """점검과 '지금 보내기': 메일은 보내지 않고, 보내는 계정으로 로그인되는지만 본다. 안 되면 MailError."""
     try:
         if cfg.smtp_port == 465:
             with smtplib.SMTP_SSL(cfg.smtp_host, cfg.smtp_port, context=ssl.create_default_context(), timeout=60) as s:
