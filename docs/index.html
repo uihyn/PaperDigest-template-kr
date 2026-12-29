@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<!-- 클릭하며 설치하는 페이지의 껍데기. 화면과 그림은 setup/ 에, AI 에게 줄 글은 requests.js 에 있다 (README.md 에서 옮겨 온 것이라 손으로 고치지 않음).
+     공유용 저장소의 GitHub Pages(Settings → Pages → main, /docs)가 이 폴더를 그대로 보여 준다. -->
+<html lang="ko" translate="no" data-template="uihyn/PaperDigest-template-kr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 열쇠와 비밀번호를 다루는 페이지라, 이 폴더의 파일만 실행하고 GitHub 와 Europe PMC(논문 검색)에만 연결한다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src https://api.github.com https://www.ebi.ac.uk; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>PaperDigest 설치</title>
+<meta name="description" content="매일 아침 7시, 내 분야 새 논문을 메일로. 질문에 답하고 버튼만 누르면 설치됩니다.">
+<meta property="og:title" content="PaperDigest 설치">
+<meta property="og:description" content="매일 아침 7시, 내 분야 새 논문을 메일로. 질문에 답하고 버튼만 누르면 설치됩니다.">
+<meta property="og:image" content="https://uihyn.github.io/PaperDigest-template-kr/setup/card.jpg">
+<link rel="icon" href="setup/plane.svg">
+<link rel="stylesheet" href="setup/style.css">
+</head>
+<body>
+<main id="guide">
+  <header>
+    <div class="brand"><img src="setup/plane.svg" alt="">PaperDigest<button id="float" type="button" hidden>옆에 띄우기</button></div>
+  </header>
+  <section id="screen"><noscript><h1>자바스크립트를 켜 주세요</h1><p class="note">켤 수 없으면 <a href="https://github.com/uihyn/PaperDigest-template-kr#readme">글로 된 안내</a>를 보세요.</p></noscript></section>
+  <div id="strip" role="status" hidden></div>
+  <footer><button id="back" type="button" hidden>이전</button><button id="main" type="button" hidden></button></footer>
+</main>
+<aside id="stage">
+  <div id="beside"><p><b>안내는 따로 뜬 창에 있어요.</b> 그 창을 보며 따라오세요. 이 탭을 닫으면 안내도 닫혀요.</p><button id="home" type="button">안내를 이 탭으로 되돌리기</button></div>
+</aside>
+<script src="setup/vendor/nacl-fast.min.js"></script>
+<script src="requests.js"></script>
+<script src="setup/lib.js"></script>
+<script src="setup/map.js"></script>
+<script src="setup/scenes.js"></script>
+<script src="setup/app.js"></script>
+</body>
+</html>

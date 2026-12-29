@@ -1,0 +1,69 @@
+/* 진짜 창에서 할 일과, 누를 곳을 보여 주는 그림. GitHub 와 Google 의 화면이 바뀌면 여기만 고친다.
+   todo: 차례로 할 일. {글} 은 버튼 모양으로 보인다 ({!글} 은 초록, {*글} 은 파랑, {copy} 는 복사 그림, {from} 은 보내는 주소, {paste} 는 값을 복사하는 버튼).
+   pictures: [할 일의 번호, 주소, 그림]. 실제 화면을 간단히 그린 예시이고, 주황 테두리(class="hit")가 누를 곳이다. 접어 두었다가 찾지 못할 때만 펴 본다. */
+(function () {
+"use strict";
+const PD = window.PD, say = PD.say;
+const KEY_PAGE = "github.com/settings/personal-access-tokens/new", APP_PAGE = "myaccount.google.com/apppasswords";
+const COPY = PD.copyIcon = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5v-2a1.4 1.4 0 0 0-1.4-1.4H3.9a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>';
+
+/** 파일을 고치고 저장하는 GitHub 화면. 저장은 언제나 Commit changes 를 두 번. */
+const editor = (file, lines, todo) => ({
+  todo: [...todo, say("{!Commit changes...}, 뜬 창에서 한 번 더", "{!Commit changes...}, and once more in the box")],
+  pictures: [
+    [1, `github.com/…/${file}`, `<div class="end top"><span class="go">Commit changes...</span></div><div class="lines hit">${lines.map((s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")).join("\n")}</div>`],
+    [3, `github.com/…/${file}`, '<div class="end top"><span class="go hit">Commit changes...</span></div><div class="dialog"><h4>Commit changes</h4><div class="end"><span class="go hit">Commit changes</span></div></div>'],
+  ],
+});
+
+PD.scenes = () => ({
+  repo: {
+    todo: [say("맨 아래로 내려 {!Create repository}", "Scroll down and press {!Create repository}")],
+    pictures: [[1, "github.com/new", `<h4>Create a new repository</h4><p class="label">Repository name</p><div class="box">PaperDigest</div>
+      <p class="label">Choose visibility</p><div class="box">Private</div><div class="end"><span class="go hit">Create repository</span></div>`]],
+  },
+  key: {
+    todo: [say("{Only select repositories} 누르고 {PaperDigest} 고르기", "{Only select repositories}, then pick {PaperDigest}"),
+           say("맨 아래 {!Generate token}, 뜬 창에서 한 번 더", "{!Generate token} at the bottom, and once more in the box"),
+           say("나온 글자 옆의 {copy} 누르기", "Press {copy} next to the letters that appear")],
+    pictures: [
+      [1, KEY_PAGE, `<p class="label">Repository access</p><div class="row dim">Public repositories</div><div class="row dim">All repositories</div><div class="row on hit">Only select repositories</div>
+        <div class="under"><span class="pick">Select repositories ▾</span><div class="drop"><span class="hit">PaperDigest</span></div></div>`],
+      [2, KEY_PAGE, `<p class="label">Permissions</p><div class="box dim">Actions · Contents · Metadata · Secrets${PD.english ? " · Workflows" : ""}</div><div class="end"><span class="go hit">Generate token</span></div>`],
+      [3, "github.com/settings/personal-access-tokens", `<div class="code"><span>github_pat_11A7Q…</span><b class="hit">${COPY}</b></div>`],
+    ],
+  },
+  app: {
+    todo: [say("오른쪽 위 계정이 {from} 인지 보기", "Check that the account at the top right is {from}"),
+           say("이름 칸에 {PaperDigest} 적고 {*만들기}", "Type {PaperDigest} as the name, then {*Create}"),
+           say("나온 16자리를 끌어서 고르고 {Ctrl+C}", "Select the 16 letters that appear and press {Ctrl+C}")],
+    pictures: [
+      [2, APP_PAGE, `<span class="who" data-fill="from"></span><h4>${say("앱 비밀번호", "App passwords")}</h4><p class="label">${say("앱 이름", "App name")}</p><div class="box hit">PaperDigest</div><div class="end"><span class="go google hit">${say("만들기", "Create")}</span></div>`],
+      [3, APP_PAGE, `<div class="dialog"><h4>${say("생성된 앱 비밀번호", "Generated app password")}</h4><div class="letters hit">abcd efgh ijkl mnop</div></div>`],
+    ],
+  },
+  save: editor(say("관심사.md", "interests.md"), say(["# 내 관심사", "## 키워드", "- mitophagy", "- PINK1"], ["# My interests", "## Keywords", "- mitophagy", "- PINK1"]),
+               [say("안의 글을 누르고 모두 지우기 {Ctrl+A} {Delete}", "Click the text and delete all of it {Ctrl+A} {Delete}"), say("붙여 넣기 {Ctrl+V}", "Paste {Ctrl+V}")]),
+  zone: editor("paper-digest.yml", ["on:", "  schedule:", "    - cron: '47 4,6,8,10,13,15,18,21 * * *'", "      timezone: 'America/New_York'"],
+               [say("", "Find {America/New_York} near the top"), say("", "Replace it with yours {Ctrl+V}, keep the quotes")]),
+  secret: {
+    todo: [say("{Name} 칸에 {Ctrl+V}", "{Ctrl+V} into {Name}"), say("{paste} 누르고, {Secret} 칸에 {Ctrl+V}", "Press {paste}, then {Ctrl+V} into {Secret}"), say("{!Add secret} 누르기", "Press {!Add secret}")],
+    pictures: [[1, "github.com/…/settings/secrets/actions/new", `<h4>Actions secrets / New secret</h4><p class="label">Name</p><div class="box hit" data-fill="name"></div>
+      <p class="label">Secret</p><div class="box hit">••••••••••••</div><div class="end"><span class="go hit">Add secret</span></div>`]],
+  },
+  run: {
+    todo: [say("오른쪽 {Run workflow}", "{Run workflow} on the right"), say("{할 일} 을 {지금 보내기} 로", "Set {What to do} to {Send now}"), say("초록 {!Run workflow}", "The green {!Run workflow}")],
+    pictures: [[1, "github.com/…/actions", `<div class="end top"><span class="pick hit">Run workflow ▾</span></div><div class="panel"><p class="label">${say("할 일", "What to do")}</p><div class="box hit">${say("지금 보내기", "Send now")} ▾</div><p></p><span class="go hit">Run workflow</span></div>`]],
+  },
+});
+
+/** 접어 둔 그림들. fill 은 그림 안에 채울 답. */
+PD.pictures = function (name, fill = {}) {
+  const box = document.createElement("details");
+  box.className = "pictures";
+  box.innerHTML = `<summary>${say("누를 곳을 그림으로 보기", "Show me where to press")}</summary><p>${say("예시 그림이에요. 실제 화면과 조금 다를 수 있어요.", "Example drawings. The real pages may look a little different.")}</p>`
+    + PD.scenes()[name].pictures.map(([n, url, html]) => `<figure class="win"><header><i>${n}</i><span>${url}</span></header><div class="page">${html}</div></figure>`).join("");
+  for (const el of box.querySelectorAll("[data-fill]")) el.textContent = fill[el.dataset.fill] || "";
+  return box;
+};
+})();

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 84" width="400" height="84" role="img">
+  <title>클릭하며 설치하기</title>
+  <desc>누르면 설치 페이지가 열리는 파란 버튼.</desc>
+  <style>
+    text { font-family: -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; fill: #fff }
+    .big { font-size: 23px; font-weight: 700 }
+    .small { font-size: 14.5px; fill: #d8e6ff }
+    .button { fill: #0f62e6 }
+    .arrow { fill: none; stroke: #fff; stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round }
+  </style>
+  <rect class="button" width="400" height="84" rx="18"/>
+  <!-- 종이비행기 -->
+  <g transform="translate(24 21) scale(1.75)">
+    <path fill="#fff" d="M22 3 2 11l6.2 2.6z"/>
+    <path fill="#b9d2f6" d="M22 3 8.2 13.6l.7 7 3-4.6z"/>
+    <path fill="#dbe8ff" d="M22 3 11.9 16l5.8 3z"/>
+  </g>
+  <text class="big" x="84" y="39">클릭하며 설치하기</text>
+  <text class="small" x="84" y="62">질문에 답하고 버튼만 누르면 됩니다</text>
+  <path class="arrow" d="m356 32 10 10-10 10"/>
+</svg>
