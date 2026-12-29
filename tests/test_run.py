@@ -2,13 +2,14 @@
 
 import datetime as dt
 import json
+import os
 import subprocess
 import unittest
 from unittest import mock
 
 from paperdigest import europepmc, review, run
 from paperdigest.lang import say
-from paperdigest.mailer import Secrets
+from paperdigest.mailer import LoginError, MailError, Secrets
 from paperdigest.store import Store, open_data
 
 from helpers import (KST, FakeDetails, FakeFinder, FakeMailbox, FakeSender, TempRepo, sample_config, sample_interests,
@@ -58,6 +59,7 @@ class RunBase(unittest.TestCase):
         self.pmcids = {}                                  # 지금 PMC 에 올라와 있는 논문 {PMID: PMC 번호}
         self.fulltext = lambda p: "FULL TEXT. " * 300
         self.details = FakeDetails()
+        self.login = lambda secrets, cfg: None            # '지금 보내기'가 모으기 전에 보는 메일 로그인
 
     def tearDown(self):
         self.t.cleanup()
@@ -66,7 +68,11 @@ class RunBase(unittest.TestCase):
         return run.run_once(self.t.repo, self.cfg, self.ints, secrets, now, force=force, finder=self.finder,
                             sender=self.sender, sleep=sleep or self.sleeps.append, timer=lambda: 0.0,
                             pmcids=lambda ids: {i: self.pmcids[i] for i in ids if i in self.pmcids},
-                            fulltext=lambda p: self.fulltext(p), mailbox=self.mailbox, **self.details.fakes)
+                            fulltext=lambda p: self.fulltext(p), mailbox=self.mailbox, login=self.login, **self.details.fakes)
+
+    def last(self) -> dict:
+        """설치 페이지가 data 갈래에서 읽는 '지금 보내기'의 결과."""
+        return json.loads(self.t.remote_text("data", "state.json")).get("last")
 
     def subjects(self):
         return [m.subject for m in self.sender.sent]
@@ -292,11 +298,46 @@ class RunTest(RunBase):
         self.assertEqual(len(ctx.errors), 1)
         self.assertIn("몇 분 뒤 다시 실행해 보세요", ctx.errors[0])
         self.assertEqual(self.subjects(), [])
+        self.assertEqual(self.last(), {"run": "", "sent": 0, "found": 0, "problems": ["search"]})
 
     def test_now_sends_immediately(self):
-        self.run_at(at(14, 3, 0), force=True)
+        seen = []                                                       # 몇 분 걸리는 전문 받기 전에 결과부터 올라가 있어야 한다
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "77"}), \
+                mock.patch.object(run, "prepare_fulltext", lambda ctx: seen.append(self.last())):
+            self.run_at(at(14, 3, 0), force=True)
         self.assertEqual(self.sleeps, [])
         self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
+        self.assertEqual(seen[0], {"run": "77", "sent": 1, "found": 2, "problems": []})
+        with mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "78"}):      # 같은 날 또 누르면 같은 메일을 두 번 보내지 않는다
+            self.run_at(at(14, 3, 30), force=True)
+        self.assertEqual(self.last(), {"run": "78", "sent": 0, "found": 2, "problems": []})
+        self.run_at(at(14, 7, 0))                                       # 자동 실행은 결과를 남기지 않는다
+        self.assertEqual(self.last()["run"], "78")
+
+    def test_now_with_a_wrong_password(self):
+        """앱 비밀번호가 틀렸으면 몇 분 걸리는 모으기 전에 바로 알린다. 기록에는 까닭의 이름만 남고 주소는 남지 않는다."""
+        def refuse(secrets, cfg):
+            raise LoginError(f"로그인 실패 {secrets.user}")
+        self.login = refuse
+        ctx = self.run_at(at(14, 9, 0), force=True)
+        self.assertEqual((ctx.errors, self.finder.calls, self.subjects()), ([f"로그인 실패 {SECRETS.user}"], [], []))
+        self.assertEqual(self.last(), {"run": "", "sent": 0, "found": 0, "problems": ["login"]})
+        self.assertNotIn("@", self.t.remote_text("data", "state.json"))
+        self.login = lambda secrets, cfg: None
+        self.run_at(at(14, 9, 5), force=True)                           # 고친 뒤 다시 누르면 보통 때처럼
+        self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
+
+    def test_now_when_sending_fails(self):
+        def broken(mail, secrets, cfg):
+            raise MailError(f"메일을 보내지 못했습니다: {secrets.to}")
+        self.sender = broken
+        self.run_at(at(14, 9, 0), force=True)
+        self.assertEqual(self.last(), {"run": "", "sent": 0, "found": 2, "problems": ["mail"]})
+        self.assertNotIn("@", self.t.remote_text("data", "state.json"))
+
+    def test_now_without_secrets(self):
+        self.run_at(at(14, 9, 0), force=True, secrets=Secrets("", "", []))
+        self.assertEqual(self.last()["problems"], ["secrets"])
 
     def test_same_title_kept_once(self):
         recs = sample_records()

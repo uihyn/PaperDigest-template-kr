@@ -2,7 +2,7 @@
 
 한국어 안내는 최상위에, 영어 공유용 저장소에만 들어가는 영어 안내는 영어판/ 에 있다 (그 저장소에서는 최상위에 놓인다). 있는 것은 모두 본다.
 
-README.md 의 3단계부터를 고쳤으면 체크리스트(.github/ISSUE_TEMPLATE/setup.md)를 다시 만들고,
+README.md 의 3단계부터를 고쳤으면 체크리스트(.github/ISSUE_TEMPLATE/setup.md)와 설치 페이지가 쓰는 글(docs/requests.js)을 다시 만들고,
 한국어 글을 고쳤으면 영어판의 같은 글도 맞춰 고친 뒤 기록(영어판/맞춘-글.txt)을 다시 쓴다:
 
   python3 tests/test_docs.py --write                    (영어판도 고쳤을 때)
@@ -10,9 +10,11 @@ README.md 의 3단계부터를 고쳤으면 체크리스트(.github/ISSUE_TEMPLA
 """
 
 import hashlib
+import json
 import posixpath
 import re
 import sys
+import textwrap
 import tomllib
 import unittest
 import xml.etree.ElementTree as ET
@@ -27,6 +29,7 @@ from paperdigest import ask, config, lang, wake  # noqa: E402
 from paperdigest.store import DATA_BRANCH, REQUEST_FILE  # noqa: E402
 
 GUIDE, CHECKLIST, WORKFLOW = "README.md", ".github/ISSUE_TEMPLATE/setup.md", f".github/workflows/{config.WORKFLOW}"
+PAGE, REQUESTS = "docs/index.html", "docs/requests.js"      # 클릭하며 설치하는 페이지와, 그 페이지가 복사해 주는 글
 REPO = "/주인/저장소"            # GitHub 에서 문서를 연 주소는 <저장소>/blob/main/<문서>
 SCREENS = rf"(settings(/secrets/actions(/new)?)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
 OVERLAY = ROOT / "영어판"
@@ -101,8 +104,8 @@ EDITIONS = [e for e in (KOREAN, ENGLISH) if e.path(e.manual).is_file()]
 # 한국어 글과, 그것을 옮긴 영어 글. (config.toml 은 쓰는 사람이 고치는 파일이라 들어 있는 설정의 이름만 견준다)
 SAME = [GUIDE, WORKFLOW, "tools/gmail-doorbell.gs", ".claude/CLAUDE.md", ".agents/AGENTS.md",
         ".claude/skills/paper-review/SKILL.md", ".claude/skills/interests/SKILL.md", ".claude/skills/journal-if/SKILL.md"]
-PAIRS = {**{name: name for name in SAME}, KOREAN.manual: ENGLISH.manual,
-         "docs/그림/본떠-만들기.svg": "docs/pictures/use-template.svg", "docs/그림/저장하기.svg": "docs/pictures/save.svg",
+PAIRS = {**{name: name for name in (*SAME, PAGE)}, KOREAN.manual: ENGLISH.manual,
+         "docs/그림/설치-버튼.svg": "docs/pictures/setup-button.svg", "docs/그림/본떠-만들기.svg": "docs/pictures/use-template.svg", "docs/그림/저장하기.svg": "docs/pictures/save.svg",
          "docs/그림/비밀값-넣기.svg": "docs/pictures/secrets.svg", "docs/그림/실행하기.svg": "docs/pictures/run.svg",
          **{f"tests/fixtures/{ko}": f"tests/fixtures/{en}" for ko, en in zip(KOREAN.forms.values(), ENGLISH.forms.values())}}
 
@@ -115,6 +118,20 @@ def checklist(e: Edition) -> str:
     steps = re.sub(r'<img src="([^"]+)"[^>]*>', rf"[{e.open_picture}](\1)", steps)
     steps = steps.replace("](#", f"]({GUIDE}#")
     return e.front + re.sub(r"\]\((?!\.\./|https?:)", "](../blob/main/", steps)
+
+
+def requests(e: Edition) -> str:
+    """설치 페이지가 복사해 주는 글: 빈 관심사 양식과, README.md 의 상자에 든 요청문·지시문."""
+    boxes = [textwrap.dedent(m) for m in re.findall(r"^ *```text\n(.*?)^ *```$", e.read(GUIDE), re.S | re.M)]
+    texts = {"form": e.read(f"tests/fixtures/{next(iter(e.forms.values()))}"),
+             **dict(zip(("ask", "claude", "gemini_try", "gemini", "chatgpt"), boxes, strict=True))}
+    head = say_in(e, "README.md 와 빈 관심사 양식에서 옮겨 온 글. 손으로 고치지 않는다: python3 tests/test_docs.py --write",
+                  "Texts taken from README.md and the blank interests form. Do not edit by hand: python3 tests/test_docs.py --write")
+    return f"/* {head} */\nwindow.PD_TEXT = {json.dumps(texts, ensure_ascii=False, indent=1)};\n"
+
+
+def say_in(e: Edition, korean: str, english: str) -> str:
+    return (korean, english)[e.side]
 
 
 def without_code(text: str) -> str:
@@ -231,6 +248,7 @@ class GuideTest(DocTest):
     def test_checklist_is_up_to_date(self):
         for e in self.each():
             self.assertTrue(e.read(CHECKLIST) == checklist(e), "README.md 와 체크리스트가 다릅니다: python3 tests/test_docs.py --write")
+            self.assertTrue(e.read(REQUESTS) == requests(e), "README.md 와 설치 페이지의 글이 다릅니다: python3 tests/test_docs.py --write")
 
     def test_only_one_document_to_read_first(self):
         """저장소에 들어오면 무엇부터 읽을지 헷갈리지 않게, 최상위에는 안내 문서를 README.md 하나만 둔다."""
@@ -262,7 +280,7 @@ class GuideTest(DocTest):
 
     def test_english_files_are_in_english(self):
         if ENGLISH in EDITIONS:
-            for name in (*PAIRS.values(), CHECKLIST, "config.toml"):
+            for name in (*PAIRS.values(), CHECKLIST, REQUESTS, "config.toml"):
                 with self.subTest(file=name):
                     self.assertEqual(re.findall(".*[ㄱ-ㅎ가-힣].*", ENGLISH.read(name)), [])
 
@@ -309,7 +327,7 @@ class TwoEditionsTest(unittest.TestCase):
 
     def test_every_file_has_a_pair(self):
         """영어 저장소에만 있는 파일도, 영어판에 빠진 파일도 없는지."""
-        made = {CHECKLIST, "config.toml", ".gitignore", ".github/mail-example.png", RECORD.name,
+        made = {CHECKLIST, REQUESTS, "docs/.nojekyll", "config.toml", ".gitignore", ".github/mail-example.png", RECORD.name,
                 *(f".agents/skills/{p.parent.name}/SKILL.md" for p in (ROOT / ".agents/skills").glob("*/SKILL.md"))}
         there = {p.relative_to(OVERLAY).as_posix() for p in OVERLAY.rglob("*") if p.is_file()}
         self.assertEqual(there - made, {en for en in PAIRS.values() if not en.startswith("tests/")})
@@ -320,7 +338,7 @@ class TwoEditionsTest(unittest.TestCase):
 
     def test_same_steps_and_pictures(self):
         self.assertEqual(re.findall(KOREAN.step, KOREAN.read(GUIDE)), re.findall(ENGLISH.step, ENGLISH.read(GUIDE)))
-        ko, en = (re.findall(r'<img src="([^"]+)"', e.read(GUIDE))[1:] for e in (KOREAN, ENGLISH))        # 첫 그림은 메일 예시
+        ko, en = (re.findall(r'<img src="(docs/[^"]+)"', e.read(GUIDE)) for e in (KOREAN, ENGLISH))        # .github/ 의 메일 예시는 빼고
         self.assertEqual([PAIRS[p] for p in ko], en)
 
     def test_same_settings(self):
@@ -347,8 +365,9 @@ class TwoEditionsTest(unittest.TestCase):
 def write(nothing_to_translate: list[str]) -> None:
     for e in EDITIONS:
         e.path(CHECKLIST).parent.mkdir(parents=True, exist_ok=True)
-        e.path(CHECKLIST).write_text(checklist(e), encoding="utf-8")
-        print(f"{e.path(CHECKLIST).relative_to(ROOT)} 를 다시 만들었습니다")
+        for name, text in ((CHECKLIST, checklist(e)), (REQUESTS, requests(e))):
+            e.path(name).write_text(text, encoding="utf-8")
+            print(f"{e.path(name).relative_to(ROOT)} 를 다시 만들었습니다")
     if not OVERLAY.is_dir():
         return
     old, lines = recorded(), []

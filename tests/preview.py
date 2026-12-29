@@ -1,4 +1,5 @@
 """메일 미리보기: 시험용 논문으로 매일(요약 있는 날·없는 날·요약본)·주간 메일과 메일 창구 답장 HTML 을 preview/ 에 만든다.
+설치 페이지도 파일 하나(setup.html)로 만든다. 올려 둔 페이지와 똑같이 진짜로 설정하므로, 보기만 하려면 '설치하기' 앞에서 멈춘다.
 
   python3 tests/preview.py          config.toml 의 말로 preview/ 에
   python3 tests/preview.py en       영어로 preview/en/ 에 (ko 면 한국어로 preview/ko/ 에)
@@ -6,7 +7,10 @@
 example.html 은 가상의 논문 한 편으로 만든 메일로, README 의 그림(.github/메일-예시.png, mail-example.png)은 이것을 찍은 것이다.
 """
 
+import base64
 import datetime as dt
+import hashlib
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +25,8 @@ from paperdigest.inbox import Outcome  # noqa: E402
 from paperdigest.lang import say  # noqa: E402
 from paperdigest.match import Matcher  # noqa: E402
 from paperdigest.models import Author, Impact, Paper  # noqa: E402
+
+from test_docs import EDITIONS, PAGE  # noqa: E402
 
 
 def example() -> render.Mail:
@@ -49,6 +55,27 @@ def example() -> render.Mail:
 def next_weekly() -> str:
     """run.next_periodic_label 이 주는 것과 같은 모양."""
     return say("12월 21일 (월) 주간 주목 논문", "Weekly top papers mail on Mon, Dec 21")
+
+
+def setup_page(html: str, folders: list[Path]) -> str:
+    """설치 페이지를 파일 하나로: 코드와 그림을 안에 넣는다. 하는 일은 올려 둔 페이지와 똑같다 (진짜 GitHub 창이 열리고 설정도 된다).
+    넣은 코드만 돌게 하고(sha256), 연결할 수 있는 곳도 GitHub 와 Europe PMC 뿐인 것은 그대로 둔다."""
+    def read(name: str) -> str:
+        return next(f / name for f in folders if (f / name).is_file()).read_text(encoding="utf-8")
+
+    def inside(tag: str, code: str) -> str:
+        code = "\n" + code.replace("</script", "<\\/script")
+        marks[tag].append("'sha256-" + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode() + "'")
+        return f"<{tag}>{code}</{tag}>"
+
+    marks: dict[str, list[str]] = {"script": [], "style": []}
+    picture = "data:image/svg+xml;base64," + base64.b64encode(read("setup/plane.svg").encode()).decode()
+    html = re.sub(r'(?m)^<meta property="og:.*\n', "", html)
+    html = html.replace('<link rel="stylesheet" href="setup/style.css">', inside("style", read("setup/style.css")))
+    html = re.sub(r'<script src="([^"]+)"></script>', lambda m: inside("script", read(m[1]).replace("setup/plane.svg", picture)), html)
+    html = html.replace("setup/plane.svg", picture)
+    return html.replace("script-src 'self'; style-src 'self'; img-src 'self' data:",
+                        f"script-src {' '.join(marks['script'])}; style-src {marks['style'][0]}; img-src data:")
 
 
 def main(language: str = "") -> None:
@@ -163,10 +190,13 @@ def main(language: str = "") -> None:
     (out / "reply-help.html").write_text(helped.html, encoding="utf-8")
     shown = example()
     (out / "example.html").write_text(shown.html, encoding="utf-8")
+    for e in EDITIONS:
+        if ("ko", "en")[e.side] == lang.current():
+            (out / "setup.html").write_text(setup_page(e.read(PAGE), [e.path(PAGE).parent, ROOT / "docs"]), encoding="utf-8")
     for mail in (daily, daily_review, daily_again, weekly, fallback, answer, helped, shown):
         print(mail.subject)
     print(f"→ {out}/daily.html, daily-review.html, daily-again.html, weekly.html, weekly-fallback.html, reply.html, reply-help.html, "
-          "example.html")
+          "example.html, setup.html")
 
 
 if __name__ == "__main__":
