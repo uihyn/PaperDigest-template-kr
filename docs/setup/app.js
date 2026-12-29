@@ -4,14 +4,16 @@
    뒤에 남는 탭에는 전체 구조 그림(map.js)이 늘 그대로 있고, 지금 설정하는 곳의 표시만 옮겨 간다.
    꼭 지킬 것
    - 열쇠(GitHub)와 앱 비밀번호(Google)는 secret 에만 둔다. 저장소, 주소, 기록, 오류 글에 남기지 않고 이 창을 닫으면 사라진다.
+     (알람용 열쇠만은 사용자가 자기 Google 에 붙여 넣는 알람 글에 들어간다. 그래서 그 저장소를 깨우는 일밖에 못 하는 것으로 따로 만든다)
    - 저장소에 이미 적혀 있는 관심사와 비밀값은 물어보지 않고 덮어쓰지 않는다.
-   - 열쇠를 넣지 않아도 끝까지 갈 수 있어야 한다 (직접 하는 길). 어느 AI 를 써도, 쓰지 않아도 끝나야 한다.
+   - 열쇠를 넣지 않아도 끝까지 갈 수 있어야 한다 (직접 하는 길). 어느 AI 를 써도, 쓰지 않아도, 알람을 달지 않아도 끝나야 한다.
    - 버튼은 언제나 '바로 다음에 할 일' 하나. 옆 창에서 할 일이 먼저면 버튼은 '했어요'(테두리만)이고, 붙여 넣는 칸은 복사한 뒤에야 보인다. */
 (function () {
 "use strict";
 const PD = window.PD, TEXT = window.PD_TEXT, say = PD.say, root = document.documentElement;
 const TEMPLATE = root.dataset.template, FLOW = "paper-digest.yml", FILE = say("관심사.md", "interests.md"), GUIDE = say("docs/사용법.md", "docs/guide.md");
 const NOW = say("지금 보내기", "Send now"), TEST = say("시험 메일", "Test mail");
+const TOKENS = "https://github.com/settings/personal-access-tokens", NEW_YORK = "America/New_York";
 const MAIL = /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/, GMAIL = /@(gmail|googlemail)\.com$/i;
 const AIS = { chatgpt: ["ChatGPT", "https://chatgpt.com"], gemini: ["Gemini", "https://gemini.google.com/app"], claude: ["Claude", "https://claude.ai/new"] };
 
@@ -25,13 +27,14 @@ const nap = (ms) => new Promise((done) => { setTimeout(done, ms); float?.setTime
 
 /* ---------------------------------------------------------------- 답. 새로 고쳐도 이어지게 이 탭에만 적어 둔다 (열쇠와 비밀번호는 빼고) */
 
-let a = { step: "start", research: "", keywords: [], authors: [], file: "", counts: null, chat: "", to: "", login: "", repo: null, byHand: false, from: "", ai: "", far: 0 };
-const secret = { key: "", app: "" };
+let a = { step: "start", research: "", keywords: [], authors: [], file: "", counts: null, chat: "", to: "", login: "", repo: null, byHand: false, from: "", alarm: "", ai: "", far: 0 };
+const secret = { key: "", app: "", alarm: "" };
 const keep = () => { try { sessionStorage.setItem("paperdigest-setup", JSON.stringify(a)); } catch { /* 저장이 막힌 브라우저 */ } };
 try { a = { ...a, ...JSON.parse(sessionStorage.getItem("paperdigest-setup") || "{}") }; } catch { /* 처음부터 */ }
 
 /* ---------------------------------------------------------------- 화면 그리기 도구 */
 
+const PARTICLE = /([A-Za-z0-9]) (?=(은|는|이|가|을|를|에|와|과|로|의|도|에서|이나)(?![가-힣]))/g;      // 'Google 에' 처럼 띄어 적은 조사가 다음 줄로 혼자 넘어가지 않게
 function h(tag, props = {}, ...kids) {
   const el = document.createElement(tag);
   for (const [name, value] of Object.entries(props)) {
@@ -39,7 +42,7 @@ function h(tag, props = {}, ...kids) {
     else if (name in el) el[name] = value;
     else el.setAttribute(name, value);
   }
-  el.append(...kids.flat(2).filter((x) => x || x === 0));
+  el.append(...kids.flat(2).filter((x) => x || x === 0).map((x) => typeof x === "string" ? x.replace(PARTICLE, "$1\u00a0") : x));
   return el;
 }
 const drawn = (html) => { const box = document.createElement("template"); box.innerHTML = html.trim(); return box.content.firstChild; };      // 이 폴더에 적어 둔 그림에만 쓴다
@@ -154,12 +157,13 @@ const closeSide = () => { try { side?.close(); } catch { /* 창을 다룰 수 �
 
 const mine = (path = "") => `https://github.com/${a.repo?.full || `${a.login}/PaperDigest`}${path}`;
 const page = (path) => encodeURI(mine(path));
-/** 새 창으로 여는 곳. repo, key, app 은 이름으로, 나머지는 주소 그대로. */
+/** 새 창으로 여는 곳. repo, key, alarm, app 은 이름으로, 나머지는 주소 그대로. */
 function address(name) {
   const [owner, template] = TEMPLATE.split("/"), stamp = Math.random().toString(36).slice(2, 7);
   const ask = (url, values) => `${url}?${new URLSearchParams(values).toString().replace(/\+/g, "%20")}`;
   if (name === "repo") return ask("https://github.com/new", { template_owner: owner, template_name: template, owner: "@me", name: "PaperDigest", visibility: "private" });
-  if (name === "key") return ask("https://github.com/settings/personal-access-tokens/new",
+  if (name === "alarm") return ask(`${TOKENS}/new`, { name: `PaperDigest alarm ${stamp}`, description: say("아침마다 논문 메일을 깨우는 알람의 열쇠", "Lets the morning alarm wake PaperDigest"), expires_in: "none", actions: "write" });
+  if (name === "key") return ask(`${TOKENS}/new`,
     { name: `PaperDigest setup ${stamp}`, description: say("PaperDigest 설치 페이지가 하루 동안 쓰는 열쇠", "Used for one day by the PaperDigest setup page"),
       expires_in: "1", contents: "write", secrets: "write", actions: "write", ...(PD.english && { workflows: "write" }) });
   return name === "app" ? "https://myaccount.google.com/apppasswords" : name;
@@ -171,9 +175,12 @@ const seen = new Map();                                          // 낱말 → �
 const amount = ({ keywords: k, authors: n }) => say(`키워드 ${k}줄, 연구자 ${n}명`, `${k} line${k === 1 ? "" : "s"} of keywords, ${n} researcher${n === 1 ? "" : "s"}`);
 const words = () => (a.counts ? amount(a.counts) : [...a.keywords, ...a.authors].join(", "));
 let part;                                                        // 지금 설정하는 곳 (map.js 의 번호). 시작 화면에서는 없다
-/** 그림의 표시만 옮긴다. 메일함은 첫 메일이 나가야, AI 는 골라야 끝난 곳이다. */
-const paintMap = () => PD.map.show(part, (n) => n !== part && n < a.far && (n !== 3 || job.state === "sent" || Boolean(a.came)) && (n !== 4 || Boolean(a.ai)),
-                                   [words(), a.repo?.full, a.from, a.to, AIS[a.ai]?.[0]]);
+const chosen = (x) => Boolean(x) && x !== "no";                   // 고르는 일(a.alarm, a.ai): "" 아직 묻지 않음, "no" 하지 않음, 나머지는 한 것
+/** 그림의 표시만 옮긴다. 메일함은 첫 메일이 나가야, 알람과 AI 는 달아야 끝난 곳이다. */
+const paintMap = () => PD.map.show(part, (n) => n !== part && n < a.far && (n !== 3 || job.state === "sent" || Boolean(a.came)) && (n !== 4 || chosen(a.alarm)) && (n !== 5 || chosen(a.ai)),
+                                   [words(), a.repo?.full, a.from, a.to, say("매일 아침 6시 45분 무렵", "Every morning around 6:45"), AIS[a.ai]?.[0]]);
+/** 고르는 일 가운데 아직 묻지 않은 것. 다 물었으면 끝. */
+const rest = () => (a.only || (a.alarm && a.ai) ? "done" : a.alarm ? "ai" : "alarm");
 
 /** 받게 될 메일의 예시. 첫 화면에서 눌러야 보인다. */
 function showMail() {
@@ -199,6 +206,7 @@ window.addEventListener("popstate", (e) => { a.step = e.state?.step || "start"; 
 
 function show() {
   if (a.step === "install" && job.state === "idle" && (!secret.key || !secret.app)) a.step = secret.key ? "app" : "key";        // 새로 고쳐 열쇠가 사라졌으면
+  if (/^alarm-[12]$/.test(a.step) && !secret.alarm) a.step = "alarm-0";
   const s = (screens[a.step] || screens.start)(), first = !$("screen").dataset.shown;
   $("screen").dataset.shown = "yes";
   $("guide").classList.toggle("begin", a.step === "start");
@@ -300,11 +308,25 @@ function chips(list, { placeholder, label, clean, changed, counted }) {
 const sheet = () => a.file || PD.fillForm(TEXT.form, a);           // 저장할 관심사 파일
 const LAST = TEXT.ask.trimEnd().split("\n").pop();                  // 부탁할 글의 마지막 줄. 이 뒤에 내 연구를 붙인다
 const request = () => `${TEXT.ask.trimEnd()}\n${a.research.trim() || say("(아직 적지 않았습니다. 먼저 내 연구를 물어봐 주세요)", "(Nothing yet. Please ask me about my research first)")}\n`;
-/** AI 에게 맡기는 세 장면의 차례표. 한 장면에 한 가지만 한다. */
-const crumbs = (now) => h("ol", { className: "crumbs" }, [say("글 복사", "Copy"), say("붙여 넣고 보내기", "Paste and send"), say("답 가져오기", "Bring the answer")]
-  .map((name, n) => h("li", { className: n === now ? "now" : n < now ? "done" : "" }, name)));
+/** 한 가지를 세 장면에 나눠 하는 일의 차례표. 한 장면에 한 가지만 한다. */
+const crumbs = (names, now) => h("ol", { className: "crumbs" }, names.map((name, n) => h("li", { className: n === now ? "now" : n < now ? "done" : "" }, name)));
+const CHAT = [say("글 복사", "Copy"), say("붙여 넣고 보내기", "Paste and send"), say("답 가져오기", "Bring the answer")], ALARM = [say("열쇠", "Key"), say("알람 넣기", "Alarm"), say("허락", "Permission")];
 const ownWords = () => link(say("그냥 내가 적을래요", "I will type the words myself"), () => { a.file = ""; keep(); go("keywords"); });
 const asked = () => small(say("로그인이나 비밀번호를 물으면 그 창에 적으세요.", "If that window asks you to sign in or for a password, enter it there."));
+
+/** 붙여 넣은 GitHub 열쇠를 use(열쇠) 로 써 본다. 안 되면 까닭({ bad, renew }, pasting 의 check 가 주는 것), 되면 null. */
+async function tryKey(value, use) {
+  const key = value.replace(/\s/g, "");
+  if (!/^github_pat_\w{20,}$/.test(key)) return { bad: say("열쇠는 github_pat_ 로 시작해요. 열쇠 옆의 복사 버튼을 다시 눌러 주세요.", "A key starts with github_pat_. Please press the copy button next to the key again.") };
+  try { await PD.patiently(() => use(key), 3, nap, ["offline", "busy", "scope"]); return null; } catch (e) {
+    return { renew: !["offline", "busy"].includes(e.code), bad: {
+      offline: say("GitHub 에 연결하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.", "Could not reach GitHub. Check your connection and press again."),
+      busy: say("GitHub 가 바빠요. 잠시 뒤 다시 눌러 주세요.", "GitHub is busy. Please press again in a moment."),
+      key: say("쓸 수 없는 열쇠예요. 새로 만들어 주세요.", "This key does not work. Please make a new one."),
+    }[e.code] || say("이 열쇠에는 PaperDigest 저장소가 들어 있지 않아요. 새로 만들면서 ①에서 PaperDigest 를 골라 주세요.", "This key does not open your PaperDigest repository. Please make a new one and pick PaperDigest in step 1.") };
+  }
+}
+const KEY = { open: say("열쇠 만들기 창 열기", "Open the key page"), label: say("github_pat_ 로 시작하는 열쇠", "The key that starts with github_pat_"), checking: say("열쇠를 확인하고 있어요", "Checking the key") };
 
 const screens = {
   start() {
@@ -313,11 +335,13 @@ const screens = {
       ? h("a", { className: "link", href: location.href, target: "_blank", rel: "noopener" }, say("새 창에서 열기", "Open it in its own window")) : say("이 파일을 내려받아 Chrome 이나 Edge 로 여세요.", "Download this file and open it in Chrome or Edge.")))
       : innerWidth < 920 && h("p", { className: "tell warn" }, h("span", {}, say("컴퓨터에서 열면 훨씬 쉬워요.", "This is much easier on a computer.")));
     return {
-      title: say("매일 아침 7시, 내 분야 새 논문이 메일로 와요", "New papers in your field, in your inbox at 7 every morning"),
+      title: say("매일 아침, 내 분야 새 논문이 메일로 와요", "New papers in your field, in your inbox every morning"),
       body: [stuck, h("dl", { className: "about" },
-        about(say("무엇을 하는 페이지인가요?", "What is this page for?"), say("논문 메일 프로그램 PaperDigest 를 무료로 설치해요. 한 번 해 두면 날마다 알아서 돌아요.", "It sets up PaperDigest, a free program that mails you new papers. After one setup it runs every day by itself.")),
-        about(say("왜 이 안내가 필요한가요?", "Why do I need a guide?"), say("내 GitHub 와 내 Gmail 에서 직접 누를 것이 몇 가지 있어요. 어디를 누르는지 하나씩 알려 줘요.", "A few things have to be pressed by you, on your own GitHub and Gmail. The guide shows you each one.")),
-        about(say("어떻게 쓰나요?", "How do I use it?"), (canFloat() ? say("이 안내를 화면 옆에 띄워 두세요. ", "Keep this guide at the side of your screen. ") : say("이 안내를 켜 둔 채로 하세요. ", "Keep this guide open. ")) + say("파란 버튼을 누르면 진짜 GitHub · Google 창이 열려요. 거기서 그대로 따라 하면 돼요.", "The blue button opens the real GitHub or Google. Just follow along there."))),
+        about(say("무엇을 하는 페이지인가요?", "What is this page for?"), say("논문 메일 프로그램 PaperDigest 를 무료로 설치해요.", "It sets up PaperDigest, a free program that mails new papers.")),
+        about(say("왜 필요한가요?", "Why do I need it?"), say("GitHub 와 Google 에서 누를 곳을 하나씩 알려 줘요.", "It shows you where to press on GitHub and Google, one by one.")),
+        about(say("어떻게 쓰나요?", "How do I use it?"), canFloat() ? say("이 안내를 옆에 띄워 두고, 열리는 진짜 창에서 따라 하세요.", "Keep it at the side and follow along in the real windows.")
+          : say("이 안내를 켜 둔 채, 열리는 진짜 창에서 따라 하세요.", "Keep it open and follow along in the real windows.")),
+        h("dt", {}, say("얼마나 걸리나요?", "How long does it take?")), h("dd", {}, h("ul", { className: "times" }, PD.map.times.map(([what, time]) => h("li", {}, what, " ", h("b", {}, time)))))),
         drawn(PD.sideBySide(canFloat() ? "right" : "left")), link(say("어떤 메일이 오는지 보기", "See what the mail looks like"), showMail)],
       main: framed ? [""] : [canFloat() ? say("안내를 옆에 띄우고 시작하기", "Put the guide at the side and start") : say("시작하기", "Start"), begin],
     };
@@ -347,19 +371,19 @@ const screens = {
 
   "chat-0"() {
     const [name, url] = AIS[a.chat] || AIS.chatgpt;
-    return { part: 0, crumbs: crumbs(0), title: say("부탁할 글을 복사해요", "Copy the request"), note: say("제가 미리 써 두었어요. 내 연구도 들어 있어요.", "It is already written, with your research in it."),
+    return { part: 0, crumbs: crumbs(CHAT, 0), title: say("부탁할 글을 복사해요", "Copy the request"), note: say("제가 미리 써 두었어요. 내 연구도 들어 있어요.", "It is already written, with your research in it."),
              body: [h("div", { className: "letter", ariaHidden: "true" }, request().slice(0, 170), " …")],
              main: [say(`복사하고 ${name} 열기`, `Copy it and open ${name}`), () => { copy(request()); go("chat-1"); openSide(url); }, { out: true }] };
   },
 
   "chat-1"() {
     const [name, url] = AIS[a.chat] || AIS.chatgpt, list = todo([say("옆 창의 채팅 칸 누르기", "Click the chat box in that window"), say("{Ctrl+V} 로 붙여 넣기", "Paste with {Ctrl+V}"), say("보내기 {Enter}", "Send it {Enter}")]);
-    return { part: 0, crumbs: crumbs(1), title: say(`${name} 에 붙여 넣고 보내요`, `Paste it into ${name} and send it`), body: [list, notice(), link(say("다시 복사하고 열기", "Copy and open again"), () => { tell(""); copy(request()); openSide(url); }), asked()],
+    return { part: 0, crumbs: crumbs(CHAT, 1), title: say(`${name} 에 붙여 넣고 보내요`, `Paste it into ${name} and send it`), body: [list, notice(), link(say("다시 복사하고 열기", "Copy and open again"), () => { tell(""); copy(request()); openSide(url); }), asked()],
              main: [say("보냈어요", "I sent it"), () => go("chat-2"), { after: true }], ready: list.live };
   },
 
   "chat-2": () => pasting({
-    part: 0, crumbs: crumbs(2), title: say("답이 다 나오면 복사해 와요", "When the answer is complete, copy it"), long: true, label: say("AI 의 답", "The answer"),
+    part: 0, crumbs: crumbs(CHAT, 2), title: say("답이 다 나오면 복사해 와요", "When the answer is complete, copy it"), long: true, label: say("AI 의 답", "The answer"),
     items: [say("답이 끝까지 나올 때까지 기다리기", "Wait until the answer is complete"), say("맨 아래 ③ 상자의 {copy} 누르기", "Press {copy} on box ③ at the bottom")],
     extra: [more(say("③ 상자가 안 보여요", "I do not see box ③"), say("답 전체를 복사해도 돼요. 답 바로 아래의 복사 버튼을 누르세요. AI 가 무엇을 물었으면 먼저 답해 주세요.", "You can copy the whole answer with the copy button right below it. If the AI asked you something, answer it first.")), ownWords()],
     check(text) {
@@ -425,23 +449,15 @@ const screens = {
 
   key: () => pasting({
     part: 1, title: say("열쇠를 하나 만들어요", "Make a key"), note: say("이 열쇠가 있으면 나머지 설정은 제가 대신 해요.", "With this key, the guide does the rest of the setup for you."),
-    scene: "key", open: say("열쇠 만들기 창 열기", "Open the key page"), label: say("github_pat_ 로 시작하는 열쇠", "The key that starts with github_pat_"),
+    scene: "key", ...KEY,
     extra: [small(say("이 저장소 하나만 열고, 하루 뒤 저절로 사라져요. 어디에도 저장하지 않아요.", "It opens only this repository and expires in a day. It is not saved anywhere.")), asked(),
             link(say("열쇠 없이 직접 할래요", "I will do it by hand, without a key"), () => { a.byHand = true; keep(); go("user"); })],
-    checking: say("열쇠를 확인하고 있어요", "Checking the key"),
     async check(value) {
-      const key = value.replace(/\s/g, "");
-      if (!/^github_pat_\w{20,}$/.test(key)) return { bad: say("열쇠는 github_pat_ 로 시작해요. 열쇠 옆의 복사 버튼을 다시 눌러 주세요.", "A key starts with github_pat_. Please press the copy button next to the key again.") };
-      try {
-        const { login, ...repo } = await PD.patiently(() => PD.findRepo(PD.github(key)), 3, nap, ["offline", "busy", "scope"]);
-        secret.key = key; Object.assign(a, { login, repo, byHand: false }); keep();
-      } catch (e) {
-        return { renew: !["offline", "busy"].includes(e.code), bad: {
-          offline: say("GitHub 에 연결하지 못했어요. 인터넷을 확인하고 다시 눌러 주세요.", "Could not reach GitHub. Check your connection and press again."),
-          busy: say("GitHub 가 바빠요. 잠시 뒤 다시 눌러 주세요.", "GitHub is busy. Please press again in a moment."),
-          key: say("쓸 수 없는 열쇠예요. 새로 만들어 주세요.", "This key does not work. Please make a new one."),
-        }[e.code] || say("이 열쇠에는 PaperDigest 저장소가 들어 있지 않아요. 새로 만들면서 ①에서 PaperDigest 를 골라 주세요.", "This key does not open your PaperDigest repository. Please make a new one and pick PaperDigest in step 1.") };
-      }
+      const wrong = await tryKey(value, async (key) => {
+        const { login, ...repo } = await PD.findRepo(PD.github(key));
+        secret.key = key; Object.assign(a, { login, repo, byHand: false, keyed: true }); keep();
+      });
+      if (wrong) return wrong;
       const next = () => go(a.from && secret.app && a.to ? "install" : "from");
       return a.repo.open ? { kind: "warn", label: say("괜찮아요, 다음", "That is fine, next"), next, said: [say("이 저장소는 누구나 볼 수 있어요. 적은 관심사도 보여요. ", "Anyone can see this repository, and your interests with it. "), away(say("비공개로 바꾸기", "Make it private"), mine("/settings"))] }
         : { said: say("좋아요. 저장소와 이어졌어요.", "Great, your repository is connected."), next };
@@ -505,7 +521,7 @@ const screens = {
   },
 
   mail() {
-    const came = () => choice(say("왔어요!", "Yes!"), "", () => { a.came = true; keep(); go("ai"); }), list = h("div", { className: "choices" });
+    const came = () => choice(say("왔어요!", "Yes!"), "", () => { a.came = true; keep(); go(rest()); }), list = h("div", { className: "choices" });
     const late = () => {
       list.replaceChildren(came(),
         ...(a.byHand ? [choice(say("비밀값 고치기", "Fix a secret"), say("이름 옆 연필", "The pencil next to it"), () => openSide(page("/settings/secrets/actions")))]
@@ -519,26 +535,100 @@ const screens = {
         : job.zero ? say("지난 7일에 맞는 논문이 없어 시험 메일을 보냈어요.", "No papers matched in the last 7 days, so a test mail was sent.") : say(`${a.to} 로 보냈어요.`, `It was sent to ${a.to}.`) };
   },
 
-/* ---------------------------------------------------------------- 화면: AI 요약과 끝 */
+/* ---------------------------------------------------------------- 화면: 고르는 일. 아침 알람 (tools/morning-alarm.gs) */
+
+  alarm: () => ({
+    part: 4, title: say("아침 7시에 꼭 맞춰 받을까요?", "Do you want the mail at 7 sharp?"),
+    note: say("GitHub 혼자서는 몇 시간씩 늦는 날이 많아요. 무료 Google 알람을 달면 아침마다 깨워서 7시에 와요.", "On its own, GitHub is often a few hours late. A free Google alarm wakes it every morning, so the mail comes at 7."),
+    body: [h("div", { className: "choices" },
+      choice(say("네, 7시에 받을래요", "Yes, at 7"), say("약 5분 걸려요", "Takes about 5 minutes"), async () => { if (a.only) await popOut(); go("alarm-0"); }, say("추천", "Best")),
+      choice(say("조금 늦어도 괜찮아요", "A little late is fine"), say("나중에 달아도 돼요", "You can add it later"), () => { a.alarm = "no"; keep(); go(rest()); }))],
+  }),
+
+  "alarm-0": () => pasting({
+    part: 4, crumbs: crumbs(ALARM, 0), title: say("알람용 열쇠를 만들어요", "Make a key for the alarm"), note: say("내 저장소를 깨우는 일만 할 수 있는 열쇠예요.", "All it can do is wake your repository."), scene: "alarm", ...KEY, extra: [asked()],
+    async check(value) {
+      if (secret.key && value.replace(/\s/g, "") === secret.key) return { bad: say("앞에서 쓴 하루짜리 열쇠예요. 방금 만든 새 열쇠를 복사해 주세요.", "This is the one-day key from before. Please copy the new one you just made.") };
+      const wrong = await tryKey(value, async (key) => {
+        const call = PD.github(key), full = await PD.findAlarmRepo(call, a.byHand ? "" : a.repo?.full);       // 손으로 적은 이름은 틀릴 수 있어 열쇠로 찾는다
+        alarm.before = await PD.startedRuns(call, full);
+        secret.alarm = key; a.repo = { branch: "main", open: false, ...a.repo, full }; keep();
+      });
+      return wrong || { said: say("좋아요. 이 열쇠로 깨울 수 있어요.", "Great, this key can wake it."), next: () => go("alarm-1") };
+    },
+  }),
+
+  "alarm-1": () => hearing(doing({
+    part: 4, crumbs: crumbs(ALARM, 1), title: say("알람을 Google 에 붙여 넣어요", "Paste the alarm into Google"), scene: "script", url: "https://script.new", open: COPY_OPEN,
+    text: () => PD.fillAlarm(TEXT.alarm, { REPO: a.repo.full, TOKEN: secret.alarm, TIMEZONE: PD.english ? (a.zone !== "kept" && myZone()) || NEW_YORK : "" }),
+    done: say("실행을 눌렀어요", "I pressed Run"), then: () => go("alarm-2"), extra: [asked()],
+  })),
+
+  "alarm-2"() {
+    const skip = link(say("나중에 달래요", "I will add it later"), () => { a.alarm = "no"; keep(); go(rest()); });
+    const wait = async () => {                                     // 울리면 hearing 이 알아채고 화면을 바꾼다
+      tell("wait", say("알람이 울리는지 듣고 있어요", "Listening for the alarm")); main(DID, wait, { off: true, after: true });
+      await nap(15000);
+      if (a.step !== "alarm-2" || a.alarm === "set") return;
+      skip.hidden = false; main(DID, wait, { after: true });
+      tell("warn", say("아직 울리지 않았어요. 옆 창에서 ▷ 실행을 한 번 더 눌러 보세요.", "Nothing yet. Press ▷ Run once more in the other window."));
+    };
+    const DID = say("허락했어요", "I allowed it");
+    skip.hidden = true;
+    return hearing(doing({
+      part: 4, crumbs: crumbs(ALARM, 2), title: say("Google 에 허락해요", "Allow it in Google"), note: say("내가 만든 알람이 맞는지 Google 이 확인하는 거예요.", "Google makes sure that this alarm is yours."), scene: "allow", done: DID, then: wait,
+      extra: [skip, more(say("무엇을 허락하나요?", "What am I allowing?"), say("GitHub 에 연결하는 것과, 내가 없을 때도 울리는 것 두 가지예요. 메일이나 파일은 볼 수 없어요.", "Two things: connecting to GitHub, and ringing while you are away. It cannot see your mail or files.")),
+        more(say("빨간 글이 나와요", "I see red text"), say("▷ 실행을 한 번 더 눌러 보세요. 그래도 나오면 ", "Press ▷ Run once more. If it stays, "), link(say("열쇠부터 다시 만들어요", "start again with a new key"), () => go("alarm-0")))],
+    }));
+  },
+
+/* ---------------------------------------------------------------- 화면: 고르는 일. AI 요약 */
 
   ai: () => ({
-    part: 4, title: say("AI 요약도 받을까요?", "Add AI summaries?"), note: say("논문마다 점수와 내 연구와의 관련성을 적어 줘요. 나중에 해도 돼요.", "A score and a note on your research for each paper. You can also do this later."),
+    part: 5, title: say("AI 요약도 받을까요?", "Add AI summaries?"), note: say("논문마다 점수와 내 연구와의 관련성을 적어 줘요. 약 10분 걸리고, 나중에 해도 돼요.", "A score and a note on your research for each paper. Takes about 10 minutes, and you can do it later."),
     body: [h("div", { className: "choices" },
       choice("ChatGPT", say("유료 요금제", "Paid plans"), () => learn("chatgpt")), choice("Gemini", "Google AI Pro, Ultra", () => learn("gemini")),
       choice("Claude", say("Pro 이상, Team 포함", "Pro and above, including Team"), () => learn("claude")), choice(say("무료 계정만 있어요", "Only free accounts"), "", () => learn("free")),
-      choice(say("AI 는 쓰지 않을래요", "No AI"), "", () => { a.ai = ""; keep(); go("done"); }))],
+      choice(say("AI 는 쓰지 않을래요", "No AI"), "", () => { a.ai = "no"; keep(); go(rest()); }))],
   }),
 
-  done: () => ({
-    part: 5, title: say("다 됐어요!", "All done!"), note: say("새 논문이 있는 날 아침 7시에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes at 7 in the morning. You can close all the windows now."),
-    body: [small(say("처음 며칠은 GitHub 사정으로 몇 시간 늦을 수 있어요.", "In the first days it can be a few hours late, because of GitHub.")),
-      a.zone === "kept" && small(say("", "The mail follows New York time. "), away(say("", "Change the time zone"), page(`/edit/main/.github/workflows/${FLOW}`))),
-      away(say("관심사 고치기", "Change my interests"), page(`/edit/main/${FILE}`)), away(say("사용법 보기", "Read the guide"), page(`/blob/main/${GUIDE}`)),
-      away(say("잠시 멈추거나 그만두기", "Pause or stop"), page(`/blob/main/${GUIDE}`) + say("#멈추기와-그만두기", "#pause-or-stop")),
-      !a.byHand && away(say("쓴 열쇠 지금 지우기 (두면 하루 뒤 사라져요)", "Delete the key now (it expires in a day anyway)"), "https://github.com/settings/personal-access-tokens")],
-    main: float ? [say("안내 닫기", "Close the guide"), () => float.close()] : [""],
-  }),
+/* ---------------------------------------------------------------- 화면: 끝 */
+
+  done() {
+    const onTime = a.alarm === "set", repo = a.repo?.full, key = (label) => away(label, TOKENS);
+    const left = [!onTime && choice(say("7시에 꼭 맞춰 받기", "Get it at 7 sharp"), say("약 5분. 달지 않으면 몇 시간 늦는 날이 많아요", "About 5 minutes. Without it, the mail is often a few hours late"), () => go("alarm-0")),
+      !a.only && !chosen(a.ai) && choice(say("AI 요약 받기", "Get AI summaries"), say("약 10분", "About 10 minutes"), () => go("ai"))].filter(Boolean);
+    return {
+      part: 6, title: say("다 됐어요!", "All done!"), note: onTime ? say("새 논문이 있는 날 아침 7시에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes at 7 in the morning. You can close all the windows now.")
+        : say("새 논문이 있는 날 아침에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes in the morning. You can close all the windows now."),
+      body: [left.length > 0 && small(say("더 하고 싶으면", "If you want more")), left.length > 0 && h("div", { className: "choices" }, left),
+        a.zone === "kept" && small(say("", "The mail follows New York time. "), away(say("", "Change the time zone"), page(`/edit/main/.github/workflows/${FLOW}`))),
+        repo && away(say("관심사 고치기", "Change my interests"), page(`/edit/main/${FILE}`)), repo && away(say("사용법 보기", "Read the guide"), page(`/blob/main/${GUIDE}`)),
+        repo && away(say("잠시 멈추거나 그만두기", "Pause or stop"), page(`/blob/main/${GUIDE}`) + say("#멈추기와-그만두기", "#pause-or-stop")),
+        a.keyed && key(say("쓴 열쇠 지금 지우기 (두면 하루 뒤 사라져요)", "Delete the setup key now (it expires in a day anyway)"))].filter(Boolean),
+      main: float ? [say("안내 닫기", "Close the guide"), () => float.close()] : [""],
+    };
+  },
 };
+
+/* ---------------------------------------------------------------- 알람이 울리는지 듣기 */
+
+const alarm = { before: [], turn: 0 };                           // before: 열쇠를 확인할 때 이미 있던 실행들
+/** 알람 글을 실행하면 GitHub 에 새 실행이 생긴다. 이 화면이 떠 있는 동안 그것을 기다렸다가, 생기면 저절로 다음으로 갈 수 있게 한다. */
+function hearing(s) {
+  const listen = async () => {
+    const turn = ++alarm.turn, call = PD.github(secret.alarm), here = () => turn === alarm.turn && /^alarm-[12]$/.test(a.step);
+    while (here()) {
+      await nap(3000);
+      const runs = await PD.startedRuns(call, a.repo.full).catch(() => []);                      // 잠깐 끊겨도 계속 듣는다
+      if (!here() || job.starting || !runs.some((id) => !alarm.before.includes(id) && !job.runs.includes(id))) continue;       // 이 페이지가 시작한 실행은 알람이 아니다
+      a.alarm = "set"; keep(); closeSide(); $("screen").querySelector(".body").classList.add("ok");
+      tell("good", say("알람이 GitHub 를 깨웠어요! 이제 아침 7시에 와요.", "The alarm woke GitHub! From now on the mail comes at 7 in the morning.")); main(NEXT, () => go(rest())); $("main").focus();
+      return;
+    }
+  };
+  return { ...s, ready: () => { s.ready?.(); listen(); } };
+}
 
 /* ---------------------------------------------------------------- 차례대로 하는 화면들: AI 마다, 그리고 열쇠 없이 직접 할 때 */
 
@@ -588,13 +678,13 @@ const learn = (name) => { a.ai = name; keep(); go(`${name}-0`); };
 /** "claude-2" 같은 이름의 화면: LESSONS 의 셋째 장. */
 function lesson(id) {
   const [name, n] = id.split("-"), pages = LESSONS[name](), last = +n === pages.length - 1;
-  return doing({ part: 4, then: () => { if (last) closeSide(); go(!last ? `${name}-${+n + 1}` : name === "hand" ? "mail" : "done"); }, ...pages[+n] });
+  return doing({ part: 5, then: () => { if (last) closeSide(); go(!last ? `${name}-${+n + 1}` : name === "hand" ? "mail" : rest()); }, ...pages[+n] });
 }
 for (const [name, pages] of Object.entries(LESSONS)) for (let n = 0; n < 8; n++) screens[`${name}-${n}`] = () => (pages()[n] ? lesson(`${name}-${n}`) : screens.done());
 
 /* ---------------------------------------------------------------- 열쇠로 대신 하는 일: 관심사 저장 → 비밀값 → 첫 메일 */
 
-const job = { state: "idle", at: 0, since: 0, url: "", zero: false, trouble: "", question: null };
+const job = { state: "idle", at: 0, since: 0, url: "", zero: false, trouble: "", question: null, runs: [], starting: false };
 const myZone = () => { const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; return /^[A-Z][\w+-]*(\/[\w+-]+)*$/.test(zone) && !/Unknown/.test(zone) ? zone : ""; };
 const question = (title, yes, no) => new Promise((answer) => { job.question = { title, yes, no, answer: (v) => { job.question = null; answer(v); paintJob(); } }; paintJob(); });
 
@@ -602,9 +692,13 @@ async function work() {
   const call = PD.github(secret.key), repo = a.repo, calmly = (what) => PD.patiently(what, 4, nap), today = new Date().toDateString();
   const move = (at) => { job.at = at; job.since = Date.now(); paintJob(); };
   const run = async (action) => {
-    const id = await calmly(() => PD.startRun(call, repo, action, nap));
-    job.url = `https://github.com/${repo.full}/actions/runs/${id}`;
-    return PD.watchRun(call, repo.full, id, nap);
+    for (let n = 1; ; n++) {
+      job.starting = true;
+      const id = await calmly(() => PD.startRun(call, repo, action, nap)).finally(() => { job.starting = false; });
+      job.runs.push(id); job.url = `https://github.com/${repo.full}/actions/runs/${id}`;
+      const result = await PD.watchRun(call, repo.full, id, nap);
+      if (n > 2 || !result.problems.includes("cancelled")) return result;      // 기다리다 알람의 실행에 밀려났으면 다시
+    }
   };
   Object.assign(job, { state: "busy", zero: false, trouble: "", question: null }); move(0);
   try {
@@ -648,7 +742,7 @@ async function setZone(call, repo) {
 
 const TROUBLE = {
   login: [say("Gmail 이 앱 비밀번호를 받지 않아요.", "Gmail did not accept the app password."), say("앱 비밀번호 다시 만들기", "Make the app password again"), () => { secret.app = ""; go("app"); }],
-  search: [say("논문 검색 서버가 잠시 쉬고 있어요. 설정은 다 됐고, 서버가 돌아오면 아침 메일로 와요.", "The paper search server is taking a break. Everything is set, and the mail comes in the morning once it is back."), NEXT, () => go("ai")],
+  search: [say("논문 검색 서버가 잠시 쉬고 있어요. 설정은 다 됐고, 서버가 돌아오면 아침 메일로 와요.", "The paper search server is taking a break. Everything is set, and the mail comes in the morning once it is back."), NEXT, () => go(rest())],
   mail: [say("메일 서버에 연결하지 못했어요.", "Could not reach the mail server."), say("다시 보내기", "Send it again"), () => { work(); show(); }],
   key: [say("열쇠가 만료되었어요.", "The key has expired."), say("새 열쇠 만들기", "Make a new key"), () => { secret.key = ""; job.state = "idle"; go("key"); }],
   scope: [say("열쇠로 할 수 없는 일이 있어요.", "The key is not allowed to do this."), say("새 열쇠 만들기", "Make a new key"), () => { secret.key = ""; job.state = "idle"; go("key"); }],
@@ -669,7 +763,7 @@ function paintJob() {
     list.replaceChildren(...names.map((name, i) => h("li", { className: job.state === "trouble" && i === job.at ? (later() ? "late" : "bad") : i < job.at || job.state === "sent" ? "done" : i === job.at ? "now" : "" }, name, i === 2 && waiting && h("small", { id: "clock" }, clock()))));
     ask.replaceChildren(...(job.question ? [h("p", { className: "tell warn" }, h("span", {}, job.question.title)), choice(job.question.no, "", () => job.question.answer(false)), choice(job.question.yes, "", () => job.question.answer(true))] : []));
     if (job.state === "trouble") { tell(later() ? "warn" : "bad", what, job.trouble === "run" && job.url && away(say("무슨 일인지 보기", "See what happened"), job.url)); main(fix, act); }
-    else if (waiting) { tell("", job.zero ? say("지난 7일에 맞는 논문이 없어, 시험 메일을 보내고 있어요.", "No papers matched in the last 7 days, so a test mail is on its way.") : say("몇 분 걸려요. 기다리는 동안 AI 요약을 켜 두세요.", "This takes a few minutes. Meanwhile you can turn on AI summaries.")); main(say("AI 요약 켜기", "Turn on AI summaries"), () => go("ai")); }
+    else if (waiting) { tell("", job.zero ? say("지난 7일에 맞는 논문이 없어, 시험 메일을 보내고 있어요.", "No papers matched in the last 7 days, so a test mail is on its way.") : say("몇 분 걸려요. 기다리지 말고 다음으로 가도 돼요.", "This takes a few minutes. No need to wait, you can go on.")); main(NEXT, () => go(rest())); }
     else main("");
   }
   const strip = $("strip"), elsewhere = !list && !["mail", "start"].includes(a.step) && ["busy", "sent", "trouble"].includes(job.state) && job.at === 2 && !(job.state === "sent" && a.came);
@@ -691,5 +785,6 @@ $("float").addEventListener("click", popOut);
 $("home").addEventListener("click", () => float?.close());
 $("guide").querySelector("header").append(PD.map.mini());
 $("stage").prepend(PD.map.big());
+if (location.hash === "#alarm" && a.step === "start") Object.assign(a, { step: "alarm", only: true, came: true, far: 4 });        // 이미 설치한 사람이 알람만 달러 온 주소
 go(framed ? "start" : a.step, { replace: true });
 })();

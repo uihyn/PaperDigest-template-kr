@@ -4,7 +4,7 @@
 (function () {
 "use strict";
 const PD = window.PD, say = PD.say;
-const KEY_PAGE = "github.com/settings/personal-access-tokens/new", APP_PAGE = "myaccount.google.com/apppasswords";
+const KEY_PAGE = "github.com/settings/personal-access-tokens/new", APP_PAGE = "myaccount.google.com/apppasswords", SCRIPT_PAGE = "script.google.com";
 const COPY = PD.copyIcon = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 5.5v-2a1.4 1.4 0 0 0-1.4-1.4H3.9a1.4 1.4 0 0 0-1.4 1.4v5.2a1.4 1.4 0 0 0 1.4 1.4h1.6"/></svg>';
 
 /** 파일을 고치고 저장하는 GitHub 화면. 저장은 언제나 Commit changes 를 두 번. */
@@ -16,21 +16,42 @@ const editor = (file, lines, todo) => ({
   ],
 });
 
+/** 이 저장소 하나만 여는 열쇠를 만드는 GitHub 화면. allowed 는 미리 골라져 있는 권한들. */
+const keyPage = (allowed) => ({
+  todo: [say("{Only select repositories} 누르고 {PaperDigest} 고르기", "{Only select repositories}, then pick {PaperDigest}"),
+         say("맨 아래 {!Generate token}, 뜬 창에서 한 번 더", "{!Generate token} at the bottom, and once more in the box"),
+         say("나온 글자 옆의 {copy} 누르기", "Press {copy} next to the letters that appear")],
+  pictures: [
+    [1, KEY_PAGE, `<p class="label">Repository access</p><div class="row dim">Public repositories</div><div class="row dim">All repositories</div><div class="row on hit">Only select repositories</div>
+      <div class="under"><span class="pick">Select repositories ▾</span><div class="drop"><span class="hit">PaperDigest</span></div></div>`],
+    [2, KEY_PAGE, `<p class="label">Permissions</p><div class="box dim">${allowed}</div><div class="end"><span class="go hit">Generate token</span></div>`],
+    [3, "github.com/settings/personal-access-tokens", `<div class="code"><span>github_pat_11A7Q…</span><b class="hit">${COPY}</b></div>`],
+  ],
+});
+
 PD.scenes = () => ({
   repo: {
     todo: [say("맨 아래로 내려 {!Create repository}", "Scroll down and press {!Create repository}")],
     pictures: [[1, "github.com/new", `<h4>Create a new repository</h4><p class="label">Repository name</p><div class="box">PaperDigest</div>
       <p class="label">Choose visibility</p><div class="box">Private</div><div class="end"><span class="go hit">Create repository</span></div>`]],
   },
-  key: {
-    todo: [say("{Only select repositories} 누르고 {PaperDigest} 고르기", "{Only select repositories}, then pick {PaperDigest}"),
-           say("맨 아래 {!Generate token}, 뜬 창에서 한 번 더", "{!Generate token} at the bottom, and once more in the box"),
-           say("나온 글자 옆의 {copy} 누르기", "Press {copy} next to the letters that appear")],
+  key: keyPage(`Actions · Contents · Metadata · Secrets${PD.english ? " · Workflows" : ""}`),
+  alarm: keyPage("Actions · Metadata"),
+  script: {
+    todo: [say("가운데 글을 한 번 누르고 {Ctrl+A} {Ctrl+V}", "Click the text in the middle, then {Ctrl+A} {Ctrl+V}"), say("저장하기 {Ctrl+S}", "Save it {Ctrl+S}"), say("위쪽의 {▷ 실행} 누르기", "Press {▷ Run} at the top")],
     pictures: [
-      [1, KEY_PAGE, `<p class="label">Repository access</p><div class="row dim">Public repositories</div><div class="row dim">All repositories</div><div class="row on hit">Only select repositories</div>
-        <div class="under"><span class="pick">Select repositories ▾</span><div class="drop"><span class="hit">PaperDigest</span></div></div>`],
-      [2, KEY_PAGE, `<p class="label">Permissions</p><div class="box dim">Actions · Contents · Metadata · Secrets${PD.english ? " · Workflows" : ""}</div><div class="end"><span class="go hit">Generate token</span></div>`],
-      [3, "github.com/settings/personal-access-tokens", `<div class="code"><span>github_pat_11A7Q…</span><b class="hit">${COPY}</b></div>`],
+      [1, SCRIPT_PAGE, '<div class="lines hit">function myFunction() {\n\n}</div>'],
+      [3, SCRIPT_PAGE, `<div class="tools"><span class="pick">↶</span><span class="pick">↷</span><span class="pick hit">▷ ${say("실행", "Run")}</span><span class="pick">myFunction ▾</span></div><div class="lines">${say("/**\n * 논문 메일 · 아침 알람", "/**\n * PaperDigest · morning alarm")}</div>`],
+    ],
+  },
+  allow: {
+    todo: [say("{권한 검토} 누르고 내 계정 고르기", "{Review permissions}, then pick your account"),
+           say("'확인하지 않은 앱'이 나오면 {고급}, 그 아래 {…(으)로 이동}", "If Google says it has not verified the app: {Advanced}, then {Go to …} below it"),
+           say("{모두 선택} 이 있으면 누르고, {*계속} 이나 {*허용}", "{Select all} if you see it, then {*Continue} or {*Allow}")],
+    pictures: [
+      [1, SCRIPT_PAGE, `<div class="dialog"><h4>${say("승인 필요", "Authorization required")}</h4><p class="dim">${say("이 프로젝트에서 내 데이터에 액세스하려면…", "This project requires your permission…")}</p><div class="end"><span class="go google hit">${say("권한 검토", "Review permissions")}</span></div></div>`],
+      [2, "accounts.google.com", `<h4>${say("Google에서 확인하지 않은 앱", "Google hasn’t verified this app")}</h4><p class="web hit">${say("고급", "Advanced")}</p><p class="web hit">${say("제목 없는 프로젝트(으)로 이동(안전하지 않음)", "Go to Untitled project (unsafe)")}</p>`],
+      [3, "accounts.google.com", `<div class="tick on hit">${say("모두 선택", "Select all")}</div><div class="tick on">${say("외부 서비스에 연결", "Connect to an external service")}</div><div class="tick on">${say("내가 없을 때도 실행", "Run when you are not present")}</div><div class="end"><span class="go google hit">${say("계속", "Continue")}</span></div>`],
     ],
   },
   app: {

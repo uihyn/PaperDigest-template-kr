@@ -188,24 +188,25 @@ PD.patiently = async function (job, tries = 3, wait = nap, codes = ["offline", "
   }
 };
 
-/** 열쇠가 여는 내 논문 저장소. 이름을 바꿔 만들었어도 찾는다. 비밀값과 실행까지 되는 열쇠인지 함께 본다. */
-PD.findRepo = async function (call) {
-  const { login } = await call("GET", "/user");
-  const open = async (full) => {
-    const repo = await call("GET", `/repos/${full}`);
-    await call("GET", `/repos/${full}/actions/secrets/public-key`);
-    await call("GET", `/repos/${full}/actions/workflows/${WORKFLOW}`);
-    return { full: repo.full_name, branch: repo.default_branch, open: !repo.private };
-  };
-  const names = [`${login}/${REPO}`];
-  try { return { login, ...(await open(names[0])) }; } catch (e) { if (e.code !== "scope") throw e; }
+/** 내 저장소 가운데 open(이름) 이 되는 첫째. 이름을 바꿔 만들었어도 찾는다. */
+async function seek(call, open) {
+  const { login } = await call("GET", "/user"), first = `${login}/${REPO}`;
+  try { return { login, ...(await open(first)) }; } catch (e) { if (e.code !== "scope") throw e; }
   const mine = await call("GET", "/user/repos?affiliation=owner&sort=created&per_page=30");
   for (const { full_name: full } of mine.slice(0, 10)) {
-    if (names.includes(full)) continue;
+    if (full === first) continue;
     try { return { login, ...(await open(full)) }; } catch (e) { if (e.code !== "scope") throw e; }
   }
   throw new PD.Trouble("scope");
-};
+}
+
+/** 열쇠가 여는 내 논문 저장소. 비밀값과 실행까지 되는 열쇠인지 함께 본다. */
+PD.findRepo = (call) => seek(call, async (full) => {
+  const repo = await call("GET", `/repos/${full}`);
+  await call("GET", `/repos/${full}/actions/secrets/public-key`);
+  await call("GET", `/repos/${full}/actions/workflows/${WORKFLOW}`);
+  return { full: repo.full_name, branch: repo.default_branch, open: !repo.private };
+});
 
 const place = (path) => path.split("/").map(encodeURIComponent).join("/");
 PD.readFile = async function (call, repo, path, ref = "") {
@@ -244,7 +245,8 @@ PD.startRun = async function (call, { full, branch }, action, wait = nap) {
 };
 
 /** 실행이 메일을 보낼 때까지 지켜본다. → {sent, found, problems} (state.json 의 last. 프로그램이 메일을 보내자마자 올린다)
-    기록이 없는 예전 프로그램이나 시험 메일이면 실행의 끝난 결과만 본다: {problems: [] 또는 ["run"]}. */
+    기록이 없는 예전 프로그램이나 시험 메일이면 실행의 끝난 결과만 본다: {problems: [] 또는 ["run"]}.
+    기다리던 실행은 뒤에 온 실행(알람이 깨운 것 등)에 밀려나 취소되기도 한다: ["cancelled"]. */
 PD.watchRun = async function (call, repo, run, wait = nap, minutes = 25) {
   const last = async () => {
     const file = await PD.readFile(call, repo, "state.json", DATA), note = file && JSON.parse(file.text).last;
@@ -257,7 +259,7 @@ PD.watchRun = async function (call, repo, run, wait = nap, minutes = 25) {
       const note = await last();
       if (note) return note;
       const { status, conclusion } = await call("GET", `/repos/${repo}/actions/runs/${run}`);
-      if (status === "completed") return (await last()) || { problems: conclusion === "success" ? [] : ["run"] };
+      if (status === "completed") return (await last()) || { problems: conclusion === "success" ? [] : [conclusion === "cancelled" ? "cancelled" : "run"] };
       trouble = 0;
     } catch (e) {
       if (!["offline", "busy"].includes(e.code) || ++trouble > 10) throw e;
@@ -265,6 +267,21 @@ PD.watchRun = async function (call, repo, run, wait = nap, minutes = 25) {
   }
   return { problems: ["slow"] };
 };
+
+/* ---------------------------------------------------------------- 아침 알람 (tools/morning-alarm.gs) */
+
+/** 알람 글의 맨 위 칸(REPO, TOKEN, TIMEZONE)을 채운다. */
+PD.fillAlarm = (script, values) => script.replace(/^const (REPO|TOKEN|TIMEZONE) = '[^']*'/gm, (line, name) => (values[name] ? `const ${name} = '${values[name]}'` : line));
+
+/** 알람용 열쇠가 깨울 수 있는 저장소의 이름. 어느 저장소인지 모르면(known 이 없으면) 찾는다.
+    켜져 있는 자동 실행을 '켜기'는 아무것도 바꾸지 않으면서, 깨울 수 있는 열쇠인지 알려 준다 (other 는 열쇠 탓이 아님). */
+PD.findAlarmRepo = async function (call, known) {
+  const able = (full) => call("PUT", `/repos/${full}/actions/workflows/${WORKFLOW}/enable`).catch((e) => { if (e.code !== "other") throw e; }).then(() => ({ full }));
+  return (await (known ? able(known) : seek(call, able))).full;
+};
+
+/** 요즘 사람이나 알람이 시작한 실행의 번호들. */
+PD.startedRuns = async (call, repo) => (await call("GET", `/repos/${repo}/actions/workflows/${WORKFLOW}/runs?event=workflow_dispatch&per_page=20`)).workflow_runs.map((run) => run.id);
 
 /* ---------------------------------------------------------------- 지난 7일에 나온 논문 수 (Europe PMC, paperdigest/europepmc.py 와 같은 검색식) */
 
