@@ -9,6 +9,7 @@ README.md 의 3단계부터를 고쳤으면 체크리스트(.github/ISSUE_TEMPLA
   python3 tests/test_docs.py --write docs/사용법.md       (고친 것이 영어판에는 옮길 것이 없을 때, 그 파일을 적음)
 """
 
+import datetime as dt
 import hashlib
 import json
 import posixpath
@@ -25,11 +26,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from paperdigest import ask, config, lang, wake  # noqa: E402
+from paperdigest import ask, config, lang, run, wake  # noqa: E402
 from paperdigest.store import DATA_BRANCH, REQUEST_FILE  # noqa: E402
 
 GUIDE, CHECKLIST, WORKFLOW = "README.md", ".github/ISSUE_TEMPLATE/setup.md", f".github/workflows/{config.WORKFLOW}"
 PAGE, REQUESTS = "docs/index.html", "docs/requests.js"      # 클릭하며 설치하는 페이지와, 그 페이지가 복사해 주는 글
+DOORBELL, ALARM = "tools/gmail-doorbell.gs", "tools/morning-alarm.gs"
 REPO = "/주인/저장소"            # GitHub 에서 문서를 연 주소는 <저장소>/blob/main/<문서>
 SCREENS = rf"(settings(/secrets/actions(/new)?)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
 OVERLAY = ROOT / "영어판"
@@ -68,7 +70,7 @@ class Edition:
     def callers(self) -> list[str]:
         """안내 문서를 부르는 글이 들어 있을 만한 파일."""
         return [*self.forms, *(f"tests/fixtures/{form}" for form in self.forms.values()), "config.toml", ".claude/CLAUDE.md",
-                "tools/gmail-doorbell.gs", WORKFLOW, GUIDE, *(f"paperdigest/{p.name}" for p in sorted((ROOT / "paperdigest").glob("*.py")))]
+                DOORBELL, ALARM, WORKFLOW, GUIDE, *(f"paperdigest/{p.name}" for p in sorted((ROOT / "paperdigest").glob("*.py")))]
 
 
 KOREAN = Edition(
@@ -102,7 +104,7 @@ Press a box to tick it. The text is the same as on the [front page of the reposi
 EDITIONS = [e for e in (KOREAN, ENGLISH) if e.path(e.manual).is_file()]
 
 # 한국어 글과, 그것을 옮긴 영어 글. (config.toml 은 쓰는 사람이 고치는 파일이라 들어 있는 설정의 이름만 견준다)
-SAME = [GUIDE, WORKFLOW, "tools/gmail-doorbell.gs", ".claude/CLAUDE.md", ".agents/AGENTS.md",
+SAME = [GUIDE, WORKFLOW, DOORBELL, ALARM, ".claude/CLAUDE.md", ".agents/AGENTS.md",
         ".claude/skills/paper-review/SKILL.md", ".claude/skills/interests/SKILL.md", ".claude/skills/journal-if/SKILL.md"]
 PAIRS = {**{name: name for name in (*SAME, PAGE)}, KOREAN.manual: ENGLISH.manual,
          "docs/그림/설치-버튼.svg": "docs/pictures/setup-button.svg", "docs/그림/본떠-만들기.svg": "docs/pictures/use-template.svg", "docs/그림/저장하기.svg": "docs/pictures/save.svg",
@@ -121,12 +123,12 @@ def checklist(e: Edition) -> str:
 
 
 def requests(e: Edition) -> str:
-    """설치 페이지가 복사해 주는 글: 빈 관심사 양식과, README.md 의 상자에 든 요청문·지시문."""
+    """설치 페이지가 복사해 주는 글: 빈 관심사 양식, README.md 의 상자에 든 요청문·지시문, 아침 알람."""
     boxes = [textwrap.dedent(m) for m in re.findall(r"^ *```text\n(.*?)^ *```$", e.read(GUIDE), re.S | re.M)]
     texts = {"form": e.read(f"tests/fixtures/{next(iter(e.forms.values()))}"),
-             **dict(zip(("ask", "claude", "gemini_try", "gemini", "chatgpt"), boxes, strict=True))}
-    head = say_in(e, "README.md 와 빈 관심사 양식에서 옮겨 온 글. 손으로 고치지 않는다: python3 tests/test_docs.py --write",
-                  "Texts taken from README.md and the blank interests form. Do not edit by hand: python3 tests/test_docs.py --write")
+             **dict(zip(("ask", "claude", "gemini_try", "gemini", "chatgpt"), boxes, strict=True)), "alarm": e.read(ALARM)}
+    head = say_in(e, f"README.md, 빈 관심사 양식, {ALARM} 에서 옮겨 온 글. 손으로 고치지 않는다: python3 tests/test_docs.py --write",
+                  f"Texts taken from README.md, the blank interests form and {ALARM}. Do not edit by hand: python3 tests/test_docs.py --write")
     return f"/* {head} */\nwindow.PD_TEXT = {json.dumps(texts, ensure_ascii=False, indent=1)};\n"
 
 
@@ -306,12 +308,22 @@ class SettingsTest(DocTest):
             self.assertIn(re.search(r'default: "([^"]+)"', text).group(1), names)
             self.assertIn(f"&& inputs.action || '{wake.ACTIONS['auto'][e.side]}' ", text)
 
-    def test_doorbell(self):
-        for e, name in self.each("tools/gmail-doorbell.gs"):
+    def test_doorbell_and_alarm(self):
+        """Google 에서 프로그램을 깨우는 두 글: 자동 실행 파일과 할 일의 이름이 맞는지, 보내는 시각에 맞춰 울리는지."""
+        for e, name in self.each(DOORBELL, ALARM):
             text = e.read(name)
-            self.assertIn(f"const WORKFLOW = '{config.WORKFLOW}';", text)
+            self.assertIn({DOORBELL: f"const WORKFLOW = '{config.WORKFLOW}';", ALARM: f"/actions/workflows/{config.WORKFLOW}/dispatches'"}[name], text)
             self.assertIn(f"inputs: {{ action: '{wake.ACTIONS['auto'][e.side]}' }}", text)
             self.assertIn("const REPO = 'OWNER/", text)              # 한 사람의 저장소 이름이 남지 않게
+            hour, minute = (int(re.search(rf"const MORNING_{part} = (\d+);", text)[1]) for part in ("HOUR", "MINUTE"))
+            rings, send = dt.timedelta(hours=hour, minutes=minute), config.Config().send_time
+            send, about = dt.timedelta(hours=send.hour, minutes=send.minute), dt.timedelta(minutes=15)      # Apps Script 는 정한 시각의 앞뒤 15분 안에 울린다
+            self.assertLessEqual(rings + about, send)                # 늦어도 보내는 시각에는 깨우고
+            self.assertLessEqual(send - (rings - about), run.MAX_WAIT)      # 일찍 깨워도 프로그램이 보내는 시각까지 기다린다
+            times = re.findall(r"(?m)^\| (\d+):(\d+)[^|]*\| `- cron.*\| (\d+)(?:시 |:)(\d+)분? \|$", e.read(e.manual))     # '메일 시각 바꾸기' 의 표
+            self.assertGreater(len(times), 3)
+            for *mail, h, m in times:
+                self.assertEqual(dt.timedelta(hours=int(mail[0]), minutes=int(mail[1])) - dt.timedelta(hours=int(h), minutes=int(m)), send - rings, mail)
 
 
 @unittest.skipUnless(OVERLAY.is_dir(), "영어판/ 이 있는 저장소에서만")
@@ -352,11 +364,12 @@ class TwoEditionsTest(unittest.TestCase):
         self.assertEqual(replace(cfg, timezone=usual.timezone, sender_name=usual.sender_name), usual)
 
     def test_same_code(self):
-        """초인종과 자동 실행은 설명과 이름만 다르고 하는 일은 같은지."""
+        """초인종, 알람, 자동 실행은 설명과 이름만 다르고 하는 일은 같은지."""
         def code(e: Edition, name: str, comment: str) -> str:
             text = re.sub(rf"/\*.*?\*/|{comment}[^\n]*|- name: [^\n]*", "", e.read(name), flags=re.S)
             return re.sub(r"\s+", " ", re.sub(r"""'[^'\n]*'|"[^"\n]*\"""", "''", text))
-        self.assertEqual(code(KOREAN, "tools/gmail-doorbell.gs", r"(?m:^|\s)//"), code(ENGLISH, "tools/gmail-doorbell.gs", r"(?m:^|\s)//"))
+        for name in (DOORBELL, ALARM):
+            self.assertEqual(code(KOREAN, name, r"(?m:^|\s)//"), code(ENGLISH, name, r"(?m:^|\s)//"), name)
         ko, en = (code(e, WORKFLOW, r"(?m:^|\s)#").partition(" push: ")[2] for e in (KOREAN, ENGLISH))
         self.assertTrue(ko)
         self.assertEqual(ko, en)

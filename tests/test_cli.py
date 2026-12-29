@@ -177,7 +177,7 @@ class CliTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PAPERDIGEST_NOW": "2026-12-16T09:00"}):
             code, text = self.check_with(busy)
             self.assertEqual(code, 0)
-            self.assertIn("· AI 요약: 아직 받은 것이 없습니다 (선택, README.md 7단계)", text)
+            self.assertIn("· AI 요약: 아직 받은 것이 없습니다 (선택, README.md 8단계)", text)
             store.save_review("daily-2026-12-15", {"by": "Claude 예약 작업", "sections": []})
             store.save_review("daily-2026-12-16", {"by": "ChatGPT", "sections": []})
             store.state["reviews"]["daily-2026-12-16"] = {"at": "2026-12-16T08:40", "late": True}

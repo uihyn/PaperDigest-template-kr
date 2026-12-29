@@ -174,7 +174,8 @@ class ShellTest(unittest.TestCase):
 class TwoLanguagesTest(unittest.TestCase):
     def test_every_text_is_in_both_languages(self):
         """화면의 글은 모두 say("한국어", "English") 로 나란히. 영어로만 보이는 글은 say("", "English")."""
-        reads = {"lib.js": r"const SECTIONS = \{.*?\n\};|const (HEADING|CONDITION).*?\n|\^\(함께\|with\)\$"}      # 관심사를 읽는 규칙은 두 말을 모두 알아듣는다
+        reads = {"lib.js": r"const SECTIONS = \{.*?\n\};|const (HEADING|CONDITION).*?\n|\^\(함께\|with\)\$",      # 관심사를 읽는 규칙은 두 말을 모두 알아듣는다
+                 "app.js": r"const PARTICLE = .*?\n"}                                                       # 줄을 바꿀 곳을 고르는 한국어 조사
         for name in OURS:
             js, calls = code((SETUP / name).read_text(encoding="utf-8"))
             js = re.sub(reads.get(name, r"$^"), "", js, flags=re.S)
@@ -228,6 +229,7 @@ class SameNamesTest(unittest.TestCase):
         self.assertNotIn("document.cookie", self.app)
         self.assertEqual(re.findall(r"sessionStorage\.setItem\(([^;]*)\);", self.app), ['"paperdigest-setup", JSON.stringify(a)'])
         self.assertNotRegex(self.app, r"\ba\.(key|app|password)\s*=[^=]")
+        self.assertEqual(set(re.findall(r"\ba\.alarm\s*=(?!=)\s*([^;,)]+)", self.app)), {'"no"', '"set"'})                # 답에는 달았는지만, 알람의 열쇠는 secret 에
         self.assertNotIn("console.", self.app + self.lib)
 
 
@@ -329,13 +331,55 @@ class NodeTest(unittest.TestCase):
             const now = async () => {}, repo = await PD.findRepo(call), run = await PD.startRun(call, repo, "지금 보내기", now);
             const ended = (conclusion) => PD.watchRun(async (m, path) => (path.includes("/runs/") ? { status: "completed", conclusion } : lost()), "me/papers", 7, now);
             return { repo, run, result: await PD.watchRun(call, repo.full, run, now), enabled: log.some((l) => l.endsWith("/enable")), asked: log.filter((l) => l.startsWith("{")),
-                     good: await ended("success"), bad: await ended("failure"),
+                     good: await ended("success"), bad: await ended("failure"), pushed: await ended("cancelled"),
                      none: await PD.findRepo(async (m, path) => (path === "/user" ? { login: "me" } : path.startsWith("/user/repos") ? [] : lost())).catch((e) => e.code) };""")
         self.assertEqual(got["repo"], {"login": "me", "full": "me/papers", "branch": "main", "open": False})
         self.assertEqual((got["run"], got["enabled"]), (7, True))
         self.assertEqual(json.loads(got["asked"][0]), {"ref": "main", "inputs": {"action": "지금 보내기"}, "return_run_details": True})
         self.assertEqual(got["result"], {"run": "7", "sent": 1, "found": 4, "problems": []})
         self.assertEqual((got["good"], got["bad"], got["none"]), ({"problems": []}, {"problems": ["run"]}, "scope"))
+        self.assertEqual(got["pushed"], {"problems": ["cancelled"]})                # 알람이 깨운 실행에 밀려난 것은 고장이 아니다
+
+    def test_alarm_script(self):
+        """칸을 채운 알람 글을 가짜 Google Apps Script 에서 실행해 본다: 매일 한 번 울리게 맞추고, 지금 한 번 깨운다."""
+        for e in EDITIONS:
+            for zone in ("", "Europe/London"):
+                with self.subTest(lang=e.side, zone=zone):
+                    got = node("""const text = PD.fillAlarm(data.script, { REPO: "me/papers", TOKEN: "github_pat_ALARM", TIMEZONE: data.zone });
+                        const run = (status) => {
+                          const triggers = ["old"], sent = [], chain = (t) => new Proxy({}, { get: (_, name) => (value) => { if (name === "create") triggers.push(t); else t[name] = value ?? true; return chain(t); } });
+                          const google = {
+                            ScriptApp: { getProjectTriggers: () => [...triggers], deleteTrigger: (t) => triggers.splice(triggers.indexOf(t), 1), newTrigger: (name) => chain({ name }) },
+                            UrlFetchApp: { fetch: (url, options) => { sent.push({ url, ...options }); return { getResponseCode: () => status, getContentText: () => '{"message":"Bad credentials"}' }; } } };
+                          let error = "";
+                          try { require("vm").runInNewContext(`${text}\nmyFunction();`, google); } catch (x) { error = x.message; }
+                          return { triggers, sent, error };
+                        };
+                        return { ok: run(204), bad: run(401) };""", {"script": e.read("tools/morning-alarm.gs"), "zone": zone})
+                    rings = dt.datetime.combine(dt.date(2026, 1, 1), config.Config().send_time) - dt.timedelta(minutes=15)
+                    [trigger], [sent] = got["ok"]["triggers"], got["ok"]["sent"]         # 전에 맞춘 알람은 지우고 하나만
+                    self.assertEqual(trigger, {"name": "morning", "timeBased": True, "atHour": rings.hour, "nearMinute": rings.minute, "everyDays": 1,
+                                               "inTimezone": zone or ("Asia/Seoul", "America/New_York")[e.side]})
+                    self.assertEqual((sent["url"], sent["method"]), (f"https://api.github.com/repos/me/papers/actions/workflows/{config.WORKFLOW}/dispatches", "post"))
+                    self.assertEqual((sent["headers"]["Authorization"], json.loads(sent["payload"])), ("Bearer github_pat_ALARM", {"ref": "main", "inputs": {"action": wake.ACTIONS["auto"][e.side]}}))
+                    self.assertEqual(got["ok"]["error"], "")
+                    self.assertIn("401", got["bad"]["error"])
+                    self.assertNotIn("github_pat", got["bad"]["error"])
+
+    def test_alarm_key(self):
+        """알람용 열쇠: 깨울 수 있는지를 아무것도 바꾸지 않고 확인하고, 손으로 설치한 사람의 저장소는 열쇠로 찾는다."""
+        got = node("""const log = [], opens = (full, status = 404) => async (method, path) => {
+              log.push(`${method} ${path}`);
+              if (path === "/user") return { login: "me" };
+              if (path.startsWith("/user/repos")) return [{ full_name: "me/PaperDigest" }, { full_name: "me/notes" }, { full_name: "me/papers" }];
+              if (path.startsWith(`/repos/${full}/actions/workflows/`)) return path.includes("/runs?") ? { workflow_runs: [{ id: 5 }, { id: 3 }] } : null;
+              throw new PD.Trouble(status === 422 ? "other" : "scope", status);
+            }, code = (e) => e.code;
+            return { known: await PD.findAlarmRepo(opens("me/papers"), "me/papers"), found: await PD.findAlarmRepo(opens("me/papers"), ""), wrong: await PD.findAlarmRepo(opens("me/papers"), "me/other").catch(code),
+                     none: await PD.findAlarmRepo(opens("you/papers"), "").catch(code), odd: await PD.findAlarmRepo(opens("", 422), "me/papers"), runs: await PD.startedRuns(opens("me/papers"), "me/papers"), log };""")
+        self.assertEqual({k: got[k] for k in ("known", "found", "wrong", "none", "odd", "runs")},
+                         {"known": "me/papers", "found": "me/papers", "wrong": "scope", "none": "scope", "odd": "me/papers", "runs": [5, 3]})
+        self.assertEqual({line.split()[0] + " " + line.rsplit("/", 1)[1].split("?")[0] for line in got["log"]}, {"GET user", "GET repos", "PUT enable", "GET runs"})
 
 
 if __name__ == "__main__":
