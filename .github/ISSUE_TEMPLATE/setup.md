@@ -206,7 +206,7 @@ title: PaperDigest 설정
 
 </details>
 
-✅ **메일이 왔으면 설정이 끝났습니다.** 이제 새 논문이 있는 날마다 아침 7시에 메일이 옵니다. 월요일에는 지난주, 매달 1일에는 지난달의 주목 논문도 따로 옵니다.
+✅ **메일이 왔으면 설정이 끝났습니다.** 이제 새 논문이 있는 날마다 아침에 메일이 옵니다. 월요일에는 지난주, 매달 1일에는 지난달의 주목 논문도 따로 옵니다.
 
 <details><summary>막히면</summary>
 
@@ -215,12 +215,50 @@ title: PaperDigest 설정
   - 비밀값이 `없음` 으로 나오면 5단계에서 이름을 잘못 적은 것입니다.
   - `로그인 실패` 가 나오면 `SMTP_USER` 가 4단계에서 고른 Gmail 주소인지 보고, 앱 비밀번호를 새로 만들어 `SMTP_PASSWORD` 에 다시 넣습니다.
 - 고친 뒤에는 언제나 **Run workflow** 로 새로 실행합니다. 지난 실행의 **Re-run jobs** 는 고치기 전 파일로 다시 돕니다.
-- 처음 며칠은 GitHub 사정으로 아침 메일이 몇 시간 늦을 수 있습니다. 계속 늦으면 [초인종](../blob/main/docs/사용법.md#초인종-달기)을 답니다.
+- 아침 메일이 몇 시간씩 늦게 오는 것은 고장이 아니라 GitHub 가 늦게 시작한 것입니다. 7시에 맞춰 받으려면 7단계로 갑니다.
 - 그 밖의 증상은 [문제가 생기면](../blob/main/docs/사용법.md#문제가-생기면)에서 찾습니다.
 
 </details>
 
-## 7단계. AI 요약도 받을까요? (선택)
+## 7단계. 아침 7시에 꼭 맞춰 받을까요? (선택)
+
+GitHub 혼자서는 예약한 시각보다 몇 시간씩 늦게 시작하는 날이 많습니다. 무료인 Google 알람을 달면 아침마다 GitHub 를 깨워, 메일이 7시에 옵니다.
+
+<details><summary>👉 <b>네, 7시에 받을래요</b></summary>
+
+- [ ] [알람 달기](https://uihyn.github.io/PaperDigest-template-kr/#alarm)를 열고 나오는 대로 누릅니다. 알람이 울리는지까지 확인해 줍니다 (약 5분).
+
+<details><summary>그 페이지가 열리지 않으면: 직접 달기 (약 10분)</summary>
+
+- [ ] [`morning-alarm.gs`](../blob/main/tools/morning-alarm.gs) 를 열어 복사 버튼(**Copy raw file**)을 누릅니다.
+- [ ] [새 Apps Script](https://script.new)를 열고, 안의 글을 모두 지운 뒤 붙여 넣습니다.
+- [ ] 위쪽의 `OWNER` 를 내 GitHub 아이디로 바꿉니다.
+- [ ] [열쇠 만들기](https://github.com/settings/personal-access-tokens/new?name=PaperDigest%20alarm&description=%EC%95%84%EC%B9%A8%EB%A7%88%EB%8B%A4%20%EB%85%BC%EB%AC%B8%20%EB%A9%94%EC%9D%BC%EC%9D%84%20%EA%B9%A8%EC%9A%B0%EB%8A%94%20%EC%95%8C%EB%9E%8C%EC%9D%98%20%EC%97%B4%EC%87%A0&expires_in=none&actions=write)를 엽니다. **Only select repositories** 에서 내 `PaperDigest` 를 고르고, 맨 아래 **Generate token** 을 두 번 누릅니다. 이름과 권한은 미리 골라져 있습니다.
+- [ ] 나온 열쇠를 복사해 스크립트의 `github_pat_...` 자리에 붙여 넣고 저장(💾)합니다.
+- [ ] 위쪽 **▷ 실행**을 누르고, **권한 검토**에서 내 계정을 고릅니다. "Google에서 확인하지 않은 앱" 화면에서는 **고급**, **(프로젝트 이름)(으)로 이동**, **허용** 순서로 누릅니다. 내가 만든 스크립트라서 나오는 화면입니다.
+- [ ] [실행 화면](../actions/workflows/paper-digest.yml) 목록에 **논문 메일**이 새로 생겼는지 봅니다.
+
+</details>
+
+</details>
+
+<details><summary>👉 <b>조금 늦어도 괜찮아요</b></summary>
+
+이대로 쓰면 됩니다. 새 논문이 있는 날 오전에 메일이 오고, 알람은 나중에 달아도 됩니다.
+
+</details>
+
+✅ 알람을 달았으면 내일부터 새 논문이 있는 날 아침 7시에 메일이 옵니다. 알람은 GitHub 를 깨우기만 하고, 메일이나 파일은 보지 못합니다.
+
+<details><summary>막히면</summary>
+
+- **▷ 실행** 아래에 빨간 글이 나오면 한 번 더 눌러 봅니다. 그래도 나오면 열쇠를 새로 만들어 바꿔 넣습니다. 저장소를 고르지 않았거나 글자가 잘린 것입니다.
+- 나중에 알람이 실패하면 Google 이 그 계정으로 오류 메일을 보냅니다. [Apps Script](https://script.google.com)에서 그 프로젝트를 열어 **▷ 실행**을 다시 누릅니다.
+- 메일로 보낸 요청의 답장도 몇 분 안에 받고 싶으면 알람 대신 [초인종](../blob/main/docs/사용법.md#초인종-달기)을 답니다. 알람이 함께 들어 있습니다.
+
+</details>
+
+## 8단계. AI 요약도 받을까요? (선택)
 
 AI 가 새 논문을 내 연구 기준으로 평가해 점수, 핵심 결론, 주요 결과, **내 연구와의 관련성**을 한국어로 써 줍니다. API 키 없이, 지금 쓰는 구독이나 무료 계정으로 합니다.
 
