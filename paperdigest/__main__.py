@@ -254,8 +254,8 @@ def cmd_check(repo: Path) -> int:
                          f"✔ Records (data branch): started {st.get('started')} · last collected "
                          f"{max(st['batches'], default='never')} · daily mail {sent}"))
         lines.append(say(f"✔ AI 요약: {helped}", f"✔ AI summaries: {helped}") if helped else
-                     say("· AI 요약: 아직 받은 것이 없습니다 (선택, README.md 7단계)",
-                         "· AI summaries: none received yet (optional, step 7 of README.md)"))
+                     say("· AI 요약: 아직 받은 것이 없습니다 (선택, README.md 8단계)",
+                         "· AI summaries: none received yet (optional, step 8 of README.md)"))
     except StoreError as e:
         lines.append(say(f"· 실행 기록: {e}", f"· Records: {e}"))
     nxt = [p for p in periods.recent(now.date(), cfg, back=0, ahead=35)]
