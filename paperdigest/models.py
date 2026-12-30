@@ -47,7 +47,6 @@ class ThemeMatch:
 
     score: float = 0.0                                  # 관심사 점수 (키워드·저자·연구 요약 유사도)
     labels: list[str] = field(default_factory=list)     # 겹친 관심사 ("piRNA (제목)", "저자 Craig C. Mello")
-    groups: list[str] = field(default_factory=list)     # 걸린 이름 붙은 키워드 줄 (메일에서 묶어 보여 줌)
     noted: list[str] = field(default_factory=list)      # 이 논문에 있는 주목 저자 (관심사.md 에 적은 그대로)
     similarity: float = 0.0                             # 연구 요약과의 유사도 (0~1)
 
@@ -56,8 +55,8 @@ class ThemeMatch:
 
     @classmethod
     def from_dict(cls, d: dict[str, Any]) -> "ThemeMatch":
-        return cls(score=float(d.get("score", 0)), labels=list(d.get("labels", [])), groups=list(d.get("groups", [])),
-                   noted=list(d.get("noted", [])), similarity=float(d.get("similarity", 0)))
+        return cls(score=float(d.get("score", 0)), labels=list(d.get("labels", [])), noted=list(d.get("noted", [])),
+                   similarity=float(d.get("similarity", 0)))
 
 
 @dataclass

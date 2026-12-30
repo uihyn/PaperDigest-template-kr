@@ -235,7 +235,6 @@ class Matcher:
         text = f"{title}\n{body}"
         keyword_points = 0.0
         labels: list[str] = []
-        groups: list[str] = []
         noted: list[str] = []
 
         for line, pats, ctx in self.keywords:
@@ -246,8 +245,6 @@ class Matcher:
                 continue
             keyword_points += W_TITLE if in_title else W_ABSTRACT
             labels.append(line.label + (say(" (제목)", " (title)") if in_title else ""))
-            if line.named:
-                groups.append(line.label)
 
         for line, pattern, ctx in self.authors:
             if any(pattern.matches(a) for a in paper.authors) and (not ctx or any(c.search(text) for c in ctx)):
@@ -261,7 +258,7 @@ class Matcher:
         sim = self.similarity(paper)
         score = (min(KEYWORD_MAX, keyword_points) + (AUTHOR_MAX if noted else 0.0)
                  + W_SIMILARITY * min(1.0, sim / SIMILARITY_FULL))
-        return ThemeMatch(score=round(score, 1), labels=labels, groups=groups, noted=noted, similarity=round(sim, 3))
+        return ThemeMatch(score=round(score, 1), labels=labels, noted=noted, similarity=round(sim, 3))
 
     def author_hits(self, paper: Paper) -> list[bool]:
         return [any(p.matches(a) for _, p, _ in self.authors) for a in paper.authors]

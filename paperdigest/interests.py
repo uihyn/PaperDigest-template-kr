@@ -4,7 +4,7 @@
     ## 연구 주제     한 줄에 하나
     ## 연구 주장     한 줄에 하나 (가설)
     ## 키워드        한 줄에 하나:   용어[, 같은 뜻의 용어 …] [(함께: 낱말, …)]
-                                     이름: 용어, 용어 … [(함께: 낱말, …)]   ← 메일에서 '이름'으로 묶어 보여 줌
+                                     이름: 용어, 용어 … [(함께: 낱말, …)]   ← 메일에 '이름'으로 보임
     ## 주목 저자     한 줄에 한 명:  Craig C. Mello  또는  Mello CC  [(함께: 낱말, …)]
     ## 제외어        한 줄에 하나:   용어[, 용어 …] [(예외: 낱말, …)]
     ## 받을 메일     (테마에서, 선택) 매일 / 주간 / 월간 / 분기 / 전부
@@ -50,7 +50,6 @@ class TermLine:
     label: str                 # 메일에 보일 이름 ('이름:' 이 있으면 그 이름, 없으면 첫 용어)
     terms: list[str]
     context: list[str]         # 이 낱말 중 하나가 함께 나와야 걸림 (비면 조건 없음)
-    named: bool = False
     line: int = 0
 
 
@@ -357,7 +356,7 @@ def _term_line(item: str, n: int, source: str, problems: list[str], warnings: li
                                 "메일에 이름으로 보입니다.",
                                 f"{_where(source, n)}: '{t}': instead of a note in brackets, write 'name: term, term' and "
                                 "the mail shows that name."))
-    return TermLine(label=name or terms[0], terms=terms, context=words, named=bool(name), line=n)
+    return TermLine(label=name or terms[0], terms=terms, context=words, line=n)
 
 
 def _key(x) -> str:

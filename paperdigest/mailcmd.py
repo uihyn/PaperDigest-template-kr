@@ -397,9 +397,9 @@ HELP_ITEMS = [       # (쓰는 줄, 뜻) 을 한국어, 영어로
     (("키워드: piRNA, PRG-1 (함께: elegans)", "관심사에 키워드 더하기. 쉼표로 여러 개, (함께: …) 는 그 말이 같이 나올 때만 걸리게"),
      ("keyword: piRNA, PRG-1 (with: elegans)", "Add keywords. Commas separate several; (with: …) matches only when one of those "
                                                "words is there too")),
-    (("묶음: 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)", "같은 뜻의 말을 이름 붙여 한 줄로 (메일에서 그 이름으로 묶임)"),
-     ("group: Nuclear RNAi: NRDE-2, HRDE-1 (with: elegans)", "Add related terms as one line with a name (the mail groups papers "
-                                                             "under that name)")),
+    (("묶음: 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)", "같은 뜻의 말을 이름 붙여 한 줄로 (메일에 그 이름으로 보임)"),
+     ("group: Nuclear RNAi: NRDE-2, HRDE-1 (with: elegans)", "Add related terms as one line with a name (the mail shows that "
+                                                             "name)")),
     (("저자: Craig C. Mello, Julie M. Claycomb", "주목 저자 더하기 (이름을 온전히 적으면 동명이인을 거름)"),
      ("author: Craig C. Mello, Julie M. Claycomb", "Add authors to follow (a full first name keeps namesakes out)")),
     (("주제: piRNA biogenesis and loading", "연구 주제 더하기 (한 줄에 하나)"),

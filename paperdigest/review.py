@@ -132,7 +132,7 @@ def build_section(store: Store, cfg: Config, profile: Profile, period: Period, d
     scores, summaries = ({}, {}) if period.kind == "daily" else _earlier(store, profile.name, period.id)
     scored = sorted((p for p in papers if p.key in scores), key=lambda p: (-scores[p.key]["score"], p.key))
     unscored = [p for p in papers if p.key not in scores][:cfg.review_candidates]
-    limit = cfg.review_candidates if period.kind == "weekly" else max(cfg.period(period.kind).max_papers * 3, 20)
+    limit = cfg.review_candidates if period.kind == "weekly" else max(cfg.period(period.kind).max_picks * 3, 20)
     chosen = scored[:limit] + unscored
     reviewed = (section_data(data, profile.name) or {}).get("scores") or {}
     have = {p.key for p in chosen}
@@ -174,9 +174,9 @@ def _ranked(section: Section, scores: dict[str, int]) -> list[str]:
 def choose(section: Section, scores: dict[str, int], rule: PeriodConfig, threshold: int) -> list[str]:
     """점수대로 꼭 볼 논문: 기준 이상을 최대 편수까지, 모자라면 다음 점수 순으로 최소 편수까지 (FILL_FLOOR 이상만)."""
     ranked = _ranked(section, scores)
-    picks = [k for k in ranked if scores[k] >= threshold][:rule.max_papers]
-    if len(picks) < rule.min_papers:   # 기준 이상이 모자라면 (점수 순이라 기준 이상은 이미 앞에 있음)
-        picks = [k for k in ranked if scores[k] >= FILL_FLOOR][:rule.min_papers]
+    picks = [k for k in ranked if scores[k] >= threshold][:rule.max_picks]
+    if len(picks) < rule.min_picks:   # 기준 이상이 모자라면 (점수 순이라 기준 이상은 이미 앞에 있음)
+        picks = [k for k in ranked if scores[k] >= FILL_FLOOR][:rule.min_picks]
     return picks
 
 
@@ -192,7 +192,7 @@ def picks_of(section: Section, sec_data: dict, cfg: Config) -> list[str]:
     if section.period.kind != "daily":
         return choose(section, scores, rule, cfg.must_read_score)
     noted = {p.key for p in section.candidates if p.match(section.theme).noted}
-    return [k for k in _ranked(section, scores) if scores[k] >= related_floor(cfg) or k in noted][:rule.max_papers]
+    return [k for k in _ranked(section, scores) if scores[k] >= related_floor(cfg) or k in noted][:rule.max_picks]
 
 
 def scores_of(sec_data: dict) -> dict[str, int]:
@@ -728,11 +728,11 @@ def _rule_text(sec: Section, cfg: Config) -> str:
                    f"Keep the others short, with 3 main results. Papers under {floor} points without an author to follow only "
                    "show their score and reason at the bottom of the mail. The program does the picking, by score.")
     return say(f"[꼭 볼 논문 규칙] {rule.count_label}: {cfg.must_read_score}점 이상을 점수 높은 순으로 최대 "
-               f"{rule.max_papers}편, 모자라면 {FILL_FLOOR}점 이상에서 다음 점수 순으로 {rule.min_papers}편까지 채움. "
+               f"{rule.max_picks}편, 모자라면 {FILL_FLOOR}점 이상에서 다음 점수 순으로 {rule.min_picks}편까지 채움. "
                "고르는 일은 프로그램이 점수로 합니다.",
-               f"[Must-read papers] {rule.count_label} papers: up to {rule.max_papers} with {cfg.must_read_score} points or more, "
+               f"[Must-read papers] {rule.papers_label}: up to {rule.max_picks} with {cfg.must_read_score} points or more, "
                f"in order of score. If there are too few, the next best with {FILL_FLOOR} points or more fill it up to "
-               f"{rule.min_papers}. The program does the picking, by score.")
+               f"{rule.min_picks}. The program does the picking, by score.")
 
 
 def _earlier_lines(sec: Section, store: Store, p: Paper) -> list[str]:

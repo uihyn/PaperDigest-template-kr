@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Iterable
 
 from . import affiliation, impact, lang
 from .abstract import abstract_view
-from .config import Config
+from .config import SUGGESTED, Config
 from .interests import Profile, interests_file
 from .lang import many, say
 from .lookup import LIMIT as LOOKUP_LIMIT
@@ -21,6 +21,7 @@ from .match import Matcher, points, score_text
 from .models import Paper
 from .periods import Period, daily_mail, show_date
 from .review import related_floor
+from .store import MAIN_BRANCH, repo_url
 
 if TYPE_CHECKING:
     from .ask import Ask
@@ -115,6 +116,37 @@ def notice(text: str, tone: str = "blue") -> str:
                       "red": ("#fef2f2", "#fecaca", "#7f1d1d")}[tone]
     return (f'<tr><td style="background:{bg};border:1px solid {border};border-radius:12px;padding:12px 16px;'
             f'font-size:14px;line-height:1.65;color:{fg};">{text}</td></tr>' + spacer())
+
+
+def small_line(text: str) -> str:
+    return f'<tr><td style="padding:0 4px 16px;font-size:13.5px;line-height:1.6;color:#6b7280;">{text}</td></tr>'
+
+
+def left_out(cut: list[Paper], most: int, theme: str, must: int = 0) -> str:
+    """최대 논문 수(max_papers)를 넘어 싣지 않은 논문을 알리는 한 줄 (없으면 ""). must 는 그 가운데 꼭 볼 논문 점수를 받은 편수."""
+    if not cut:
+        return ""
+    noted = sum(1 for p in cut if p.match(theme).noted)
+    among = [x for n, x in ((must, say(f"꼭 볼 논문 점수 {must}편", f"{must} with a must-read score")),
+                            (noted, say(f"주목 저자 {noted}편", f"{noted} by authors you follow"))) if n]
+    return say(f"한 통에 최대 {most}편까지만 실어서, 점수가 낮은 {len(cut)}편은 뺐습니다"
+               + (f" ({', '.join(among)} 포함)" if among else "") + ".",
+               f"One mail holds at most {many(most, 'paper')}, so {many(len(cut), 'paper')} with "
+               f"{'a lower score' if len(cut) == 1 else 'lower scores'} {'was' if len(cut) == 1 else 'were'} left out"
+               + (f" (including {' and '.join(among)})" if among else "") + ".")
+
+
+def count_note(kind: str, most: int) -> str:
+    """꼬리말에 적을 최대 논문 수와 그것을 정하는 곳 (저장소 주소를 알면 바로 고치는 링크). kind 는 config.toml 의 칸 이름."""
+    file, good = "config.toml", SUGGESTED[kind]
+    if url := repo_url():
+        file = f'<a href="{esc(url)}/edit/{MAIN_BRANCH}/config.toml" style="color:#2563eb;text-decoration:none;">{file} ↗</a>'
+    where = say(f"저장소의 {file} 에서 [{kind}] 의 max_papers", f"edit max_papers under [{kind}] in {file} in your repository")
+    if most:
+        return say(f"<br><b>논문 수</b> · 점수가 높은 순으로 최대 {most}편. 바꾸려면 {where} 를 고치세요 (0 은 제한 없음)",
+                   f"<br><b>Number of papers</b> · at most {most}, highest score first. To change it, {where} (0 means no limit)")
+    return say(f"<br><b>논문 수</b> · 제한 없음, 점수가 높은 순. 최대 편수를 정하려면 {where} 를 고치세요 ({good}편 추천)",
+               f"<br><b>Number of papers</b> · no limit, highest score first. To set a maximum, {where} (we suggest {good})")
 
 
 def shown_authors(p: Paper, hits: list[bool]) -> list[int]:
@@ -250,6 +282,13 @@ def title_list(items: list[tuple[str, str, str]]) -> str:
                     f'text-decoration:none;font-weight:600;font-size:14px;line-height:1.5;">{esc(title)}</a>'
                     f'<div style="font-size:12.5px;line-height:1.55;color:#6b7280;margin-top:2px;">{extra}</div></div>')
     return "".join(rows)
+
+
+def titles(name: str, papers: list[Paper], why: Callable[[Paper], str], most: int | None = None) -> str:
+    """카드 없이 제목만 보일 논문들. most 를 넘으면 거기까지만 보이고 그렇다고 적는다."""
+    n, shown = len(papers), papers[:most]
+    count = say(f"{n}편", f"{n}") if len(shown) == n else say(f"{n}편 가운데 {len(shown)}편", f"first {len(shown)} of {n}")
+    return box(say(f"{name} {count}", f"{name}: {count}"), title_list([(p.title, p.url, why(p)) for p in shown]))
 
 
 def _theme_label(theme: str) -> str:
@@ -400,44 +439,31 @@ def summary_card(p: Paper, theme: str, matcher: Matcher, n: int, score: int, rea
 Group = tuple[str, str, list[Paper]]      # (아이콘, 이름, 카드로 보일 논문)
 
 
-def _keyword_groups(papers: list[Paper], theme: str, cfg: Config) -> tuple[list[Group], list[Paper]]:
-    """요약이 없는 날: 주목 저자 논문을 먼저, 나머지는 관심 키워드 묶음별로. → (카드 묶음, 제목만 보일 논문)."""
-    cards = [p for p in papers if points(p.match(theme).score) >= cfg.daily_min_card_score][:cfg.daily_max_cards]
-    groups: list[Group] = []
-    noted = [p for p in cards if p.match(theme).noted]
-    if noted:
-        groups.append(("⭐", say("주목 저자의 새 논문", "New from authors you follow"), noted))
-    others = [p for p in cards if p not in noted]
-    by_name: dict[str, list[Paper]] = {}
-    for p in others:
-        by_name.setdefault((p.match(theme).groups or [say("관심 키워드", "Your keywords")])[0], []).append(p)
-    if len(by_name) >= 2 or (by_name and noted):
-        for g, ps in sorted(by_name.items(), key=lambda kv: -max(p.match(theme).score for p in kv[1])):
-            groups.append(("📌", g, ps))
-    elif others:
-        groups.append(("", say("새 논문", "New papers"), others))
-    return groups, [p for p in papers if p not in cards]
-
-
-def _review_groups(papers: list[Paper], reviews: dict[str, dict], theme: str, cfg: Config) -> tuple[list[Group], list[Paper]]:
-    """AI 가 평가한 날: 꼭 볼 논문 → 관련 논문 → 주목 저자의 다른 논문 → 아직 평가 전인 논문. 나머지는 제목만."""
+def _in_order(papers: list[Paper], reviews: dict[str, dict], theme: str, cfg: Config) -> tuple[list[Group], list[Paper], list[Paper]]:
+    """점수가 높은 순으로 세우고, 최대 논문 수를 정했으면 거기서 끊는다 (papers 는 관심사 점수 순으로 받음).
+    → (카드 묶음, 제목만 보일 논문, 싣지 않을 논문).
+    AI 가 평가한 날: 꼭 볼 논문 → 관련 논문 → 주목 저자의 다른 논문 → 아직 평가 전인 논문 → 나머지(제목만), 그 안에서 AI 점수 순.
+    요약이 없는 날: 묶지 않고 관심사 점수 순. daily_min_card_score 아래와 daily_max_cards 를 넘는 논문은 제목만."""
     names = [("⭐", say("꼭 볼 논문", "Must-read papers")), ("📌", say("관련 논문", "Related papers")),
              ("👤", say("주목 저자의 다른 논문", "Other papers by authors you follow")),
-             ("", say("아직 평가 전인 논문", "Not rated yet"))]
+             ("", say("아직 평가 전인 논문", "Not rated yet"))] if reviews else [("", say("새 논문", "New papers"))]
 
-    def place(p: Paper) -> int:
-        r = reviews.get(p.key)
+    def place(p: Paper) -> int:                  # names 의 몇 번째 묶음인지. 끝을 넘으면 제목만
+        r, m = reviews.get(p.key), p.match(theme)
+        if not reviews:
+            return 0 if points(m.score) >= cfg.daily_min_card_score else 1
         if r is None:
             return 3
-        return 0 if r["score"] >= cfg.must_read_score else 1 if r["score"] >= related_floor(cfg) else 2 if p.match(theme).noted else 4
+        return 0 if r["score"] >= cfg.must_read_score else 1 if r["score"] >= related_floor(cfg) else 2 if m.noted else 4
 
     def order(p: Paper) -> tuple[int, int]:      # 같은 점수면 받은 차례(관심사 점수 순) 그대로
         return place(p), -reviews.get(p.key, {"score": 0})["score"]
 
     ranked = sorted(papers, key=order)
-    cards = [p for p in ranked if place(p) < 4][:cfg.daily_max_cards]
+    shown = ranked[:cfg.daily_max_papers or None]
+    cards = [p for p in shown if place(p) < len(names)][:cfg.daily_max_cards]
     groups = [(icon, name, [p for p in cards if place(p) == i]) for i, (icon, name) in enumerate(names)]
-    return [g for g in groups if g[2]], [p for p in ranked if p not in cards]
+    return [g for g in groups if g[2]], [p for p in shown if p not in cards], ranked[len(shown):]
 
 
 def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next_review: str = "",
@@ -450,9 +476,14 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     matcher = Matcher(profile)
     papers = sorted(papers, key=lambda p: (-p.match(theme).score, p.key))
     reviews = {p.key: reviews[p.key] for p in papers if p.key in reviews} if reviews else {}
-    groups, rest = _review_groups(papers, reviews, theme, cfg) if reviews else _keyword_groups(papers, theme, cfg)
+    groups, rest, cut = _in_order(papers, reviews, theme, cfg)
     cards = [p for _, _, ps in groups for p in ps]
-    n = len(papers)
+    shown = cards + rest
+    n = len(shown)
+
+    def must(ps: list[Paper]) -> int:
+        return sum(1 for p in ps if reviews.get(p.key, {"score": -1})["score"] >= cfg.must_read_score)
+
     who = _names(r["by"] for r in reviews.values())
     name = daily_mail() + (say(" 요약본", " with summaries") if again else "")
     subject = subject_line(name, n, show_date(day, False), theme, test)
@@ -472,8 +503,9 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     if len(cards) >= 4:
         toc, k = [], 0
         for icon, title, ps in groups:
-            toc.append(f'<div style="margin-top:{4 if not toc else 10}px;font-size:12.5px;font-weight:700;'
-                       f'color:#374151;">{esc(icon)} {esc(title)} · {say(f"{len(ps)}편", len(ps))}</div>')
+            if len(groups) > 1:
+                toc.append(f'<div style="margin-top:{4 if not toc else 10}px;font-size:12.5px;font-weight:700;'
+                           f'color:#374151;">{esc(icon)} {esc(title)} · {say(f"{len(ps)}편", len(ps))}</div>')
             for p in ps:
                 k += 1
                 toc.append(f'<div style="font-size:13.5px;line-height:1.5;margin-top:4px;">'
@@ -488,32 +520,29 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
             r = reviews.get(p.key)
             rows.append(summary_card(p, theme, matcher, number, r["score"], r["reason"], r["summary"], r["by"])
                         if r and r.get("summary") else
-                        extract_card(p, theme, matcher, n=number if reviews else 0, review=r))
+                        extract_card(p, theme, matcher, n=number, review=r))
     if rest:
-        items = []
-        for p in rest[:60]:
+        def why(p: Paper) -> str:
             r = reviews.get(p.key)
-            why = (f'<b>{r["score"]}/10</b> · {journal_html(p)} · {esc(r["reason"])}' if r else
-                   f"{journal_html(p)} · {_interest_score(p, theme)} · {esc(' · '.join(p.match(theme).labels[:3]))}")
-            items.append((p.title, p.url, why))
-        more = say(f" (이 밖에 {len(rest) - 60}편)", " (first 60 shown)") if len(rest) > 60 else ""
-        if not reviews:
-            name = say("그 밖에 관심사가 조금 겹친 논문", "Weaker matches")
-        elif all(reviews.get(p.key, {"score": 10})["score"] < related_floor(cfg) for p in rest):
-            name = say("키워드만 겹친 논문", "Keyword matches only")
-        else:
-            name = say("그 밖의 논문", "Other papers")
-        rows.append(box(say(f"{name} {len(rest)}편{more}", f"{name}: {len(rest)}{more}"), title_list(items)))
+            return (f'<b>{r["score"]}/10</b> · {journal_html(p)} · {esc(r["reason"])}' if r else
+                    f"{journal_html(p)} · {_interest_score(p, theme)} · {esc(' · '.join(p.match(theme).labels[:3]))}")
+
+        weak = say("키워드만 겹친 논문", "Keyword matches only") if reviews else say("그 밖에 관심사가 조금 겹친 논문", "Weaker matches")
+        rows.append(titles(weak if len(cards) < cfg.daily_max_cards else say("그 밖의 논문", "Other papers"), rest, why,
+                           most=60))                   # 더 길어지면 Gmail 이 메일 뒤를 잘라 보인다
+    left = left_out(cut, cfg.daily_max_papers, theme, must(cut))
+    if left:
+        rows.append(small_line(left))
     if not papers:
         rows.append(box("", _plain_text(_no_new_papers())))
     rows.append(notice(_about_reviews(who, next_review) if reviews else _about_extracts(missing, next_review)))
     if ask:
         rows.append(ask_box(ask))
-    sub = say(f"새로 들어온 관심 논문 <b style=\"color:#111827;\">{n}편</b>",
-              f"<b style=\"color:#111827;\">{many(n, 'new paper')}</b> matching your interests")
+    sub = say(f"새로 들어온 관심 논문 {f'{len(papers)}편 가운데 ' if cut else ''}<b style=\"color:#111827;\">{n}편</b>",
+              f"<b style=\"color:#111827;\">{f'{n} of {len(papers)} new papers' if cut else many(n, 'new paper')}</b> matching your interests")
     if reviews:
-        must = sum(1 for r in reviews.values() if r["score"] >= cfg.must_read_score)
-        sub += say(f" · 꼭 볼 논문 {f'{must}편' if must else '없음'}", f" · {many(must, 'must-read paper') if must else 'no must-reads'}")
+        top = must(shown)
+        sub += say(f" · 꼭 볼 논문 {f'{top}편' if top else '없음'}", f" · {many(top, 'must-read paper') if top else 'no must-reads'}")
         sub += say(f" · {esc(who)} 평가가 높은 순", f" · highest {esc(who)} score first") if n > 1 else ""
     elif n > 1:
         sub += say(" · 관심사 점수(20점 만점)가 높은 순", " · highest interest score first (out of 20)")
@@ -523,11 +552,11 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     if reviews:
         footer += say(f"<br><b>평가·요약</b> · {esc(who)} · 10점 만점, {cfg.must_read_score}점 이상이 꼭 볼 논문",
                       f"<br><b>Scores and summaries</b> · {esc(who)} · out of 10, must-read from {cfg.must_read_score}")
-    footer += impact_note(papers, day)
+    footer += count_note("daily", cfg.daily_max_papers) + impact_note(shown, day)
     pre = " / ".join(_headline(p, reviews.get(p.key)) for p in cards[:3])
     heading = say(f"새 논문 {n}편", many(n, "new paper") if n else "No new papers")
     html_out = page(subject, f"{show_date(day)} · {daily_mail()}", heading, sub, rows, footer, theme, pre)
-    return Mail(subject, html_out, _daily_text(subject, cards + rest, theme, test, late, reviews) + _ask_text(ask), _attached(ask))
+    return Mail(subject, html_out, _daily_text(subject, shown, theme, test, late, reviews, left) + _ask_text(ask), _attached(ask))
 
 
 def _plain_text(html_text: str) -> str:
@@ -621,7 +650,7 @@ def _headline(p: Paper, review: dict | None) -> str:
     return conclusions[0] if conclusions else p.title
 
 
-def _daily_text(subject: str, papers: list[Paper], theme: str, test: bool, late: str, reviews: dict[str, dict]) -> str:
+def _daily_text(subject: str, papers: list[Paper], theme: str, test: bool, late: str, reviews: dict[str, dict], left: str) -> str:
     lines = [subject, ""]
     if test:
         lines += [say("시험 메일입니다 (실행 기록에 남지 않음).", "This is a test mail (it leaves no trace in the records)."), ""]
@@ -638,6 +667,8 @@ def _daily_text(subject: str, papers: list[Paper], theme: str, test: bool, late:
         lines.append("")
     if not papers:
         lines.append(_no_new_papers())
+    if left:
+        lines.append(left)
     return "\n".join(lines)
 
 
@@ -696,31 +727,38 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
         if chosen:
             rows.append(section_head(say("꼭 볼 논문", "Must-read papers"), len(chosen), "⭐"))
             for i, p in enumerate(chosen, 1):
-                s = scores.get(p.key, {})
-                rows.append(summary_card(p, theme, matcher, i, int(s.get("score", 0)), str(s.get("reason", "")),
-                                         summaries.get(p.key) or {}, by))
+                r = {"score": int(scores.get(p.key, {}).get("score", 0)), "reason": str(scores.get(p.key, {}).get("reason", "")),
+                     "by": by}
+                rows.append(summary_card(p, theme, matcher, i, r["score"], r["reason"], summaries[p.key], by)
+                            if summaries.get(p.key) else         # 요약이 온 뒤에 설정을 바꾸면 요약이 없을 수 있다
+                            extract_card(p, theme, matcher, n=i, review=r))
         else:
             rows.append(box("", _plain_text(say("이번에는 기준을 넘는 꼭 볼 논문이 없었습니다. 아래 평가 목록을 참고하세요.",
                                                 "No paper reached the must-read score this time. See the ratings below."))))
-        rest = sorted((p for p in candidates if p.key not in picks),
-                      key=lambda p: (-(scores.get(p.key, {}).get("score") or -1), -p.match(theme).score))
+        others = sorted((p for p in candidates if p.key not in picks),
+                        key=lambda p: (-(scores.get(p.key, {}).get("score") or -1), -p.match(theme).score))
+        room = max(0, rule.max_papers - len(chosen)) if rule.max_papers else len(others)     # 꼭 볼 논문을 싣고 남은 자리
+        rest, cut = others[:room], others[room:]
         if rest:
-            items = []
-            for p in rest:
+            def rating(p: Paper) -> str:
                 s = scores.get(p.key, {})
                 sc = s.get("score")
                 color = "#166534" if (sc or 0) >= 9 else "#1e40af" if (sc or 0) >= 7 else "#6b7280"
                 rated = f'<b style="color:{color};">{sc}/10</b>' if isinstance(sc, int) else say("평가 전", "not rated yet")
-                extra = f"{rated} · {journal_html(p)}" + (f" · {esc(s.get('reason'))}" if s.get("reason") else "")
-                items.append((p.title, p.url, extra))
-            rows.append(box(say(f"함께 평가한 논문 {len(rest)}편", f"Also rated: {len(rest)}"), title_list(items)))
+                return f"{rated} · {journal_html(p)}" + (f" · {esc(s.get('reason'))}" if s.get("reason") else "")
+
+            rows.append(titles(say("함께 평가한 논문", "Also rated"), rest, rating))
+        left = left_out(cut, rule.max_papers, theme, sum(1 for p in cut if (scores.get(p.key, {}).get("score") or -1) >= cfg.must_read_score))
+        if left:
+            rows.append(small_line(left))
         footer = say(f"<b>평가·요약</b> · {esc(by)} · {cfg.must_read_score}점 이상 {rule.count_label}. "
                      "AI 가 쓴 요약이니 중요한 내용은 원문으로 확인하세요.",
-                     f"<b>Scores and summaries</b> · {esc(by)} · {rule.count_label} papers with {cfg.must_read_score}/10 or more. "
+                     f"<b>Scores and summaries</b> · {esc(by)} · {rule.papers_label} with {cfg.must_read_score}/10 or more. "
                      "An AI wrote the summaries, so please check anything important in the paper itself.")
     else:
         ranked = sorted(candidates, key=lambda p: (-p.match(theme).score, p.key))
-        chosen = ranked[:rule.max_papers]
+        shown = ranked[:rule.max_papers or None]
+        chosen, rest = shown[:rule.max_picks], shown[rule.max_picks:]
         candidate = say(" 후보", " (candidates)")
         kicker += candidate
         subject = subject_line(period.mail_name + candidate, len(chosen), period.short_label, theme, test)
@@ -740,31 +778,33 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                        " To get summaries from a chat right away, follow 'Get AI summaries' at the bottom.")
         rows.append(notice(why, "yellow"))
         rows.append(section_head(say("후보 논문", "Candidates"), len(chosen)))
-        rows.extend(extract_card(p, theme, matcher) for p in chosen)
-        rest = ranked[len(chosen):]
+        rows.extend(extract_card(p, theme, matcher, n=i) for i, p in enumerate(chosen, 1))
         if rest:
-            items = [(p.title, p.url, f"{journal_html(p)} · {_interest_score(p, theme)}") for p in rest[:40]]
-            rows.append(box(say(f"다음 순위 후보 {len(rest)}편", f"Next in line: {len(rest)}"), title_list(items)))
+            rows.append(titles(say("다음 순위 후보", "Next in line"), rest, lambda p: f"{journal_html(p)} · {_interest_score(p, theme)}"))
+        left = left_out(ranked[len(shown):], rule.max_papers, theme)
+        if left:
+            rows.append(small_line(left))
         if ask:
             rows.append(ask_box(ask))
         footer = say("<b>고른 기준</b> · 관심사 점수 (20점 만점: 키워드 10 · 주목 저자 5 · 연구 요약과 겹치는 정도 5). "
                      "AI 평가 전입니다.",
                      "<b>How they were picked</b> · interest score (out of 20: keywords 10, authors you follow 5, similarity to "
                      "your research summary 5). No AI has rated them yet.")
-    footer += impact_note(candidates, period.send_date)
+    footer += count_note(period.kind, rule.max_papers) + impact_note(chosen + rest, period.send_date)
     pre = " / ".join(p.title for p in chosen[:3])
     html_out = page(subject, kicker, heading, sub, rows, footer, theme, pre)
-    text = _periodic_text(subject, chosen, candidates, review_sec) + _ask_text(ask)
+    text = _periodic_text(subject, chosen, candidates, review_sec, left) + _ask_text(ask)
     return Mail(subject, html_out, text, _attached(ask))
 
 
-def _periodic_text(subject: str, chosen: list[Paper], candidates: list[Paper], review_sec: dict | None) -> str:
+def _periodic_text(subject: str, chosen: list[Paper], candidates: list[Paper], review_sec: dict | None, left: str) -> str:
     lines = [subject, ""]
     summaries = (review_sec or {}).get("summaries") or {}
     for i, p in enumerate(chosen, 1):
         lines += [f"#{i} {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · {p.url}",
                   *_summary_text(summaries.get(p.key) or {}), ""]
-    lines.append(say(f"(관심 논문 {len(candidates)}편 중)", f"(out of {many(len(candidates), 'paper')} matching your interests)"))
+    lines.append(say(f"(관심 논문 {len(candidates)}편 중)", f"(out of {many(len(candidates), 'paper')} matching your interests)")
+                 + (f" {left}" if left else ""))
     return "\n".join(lines)
 
 

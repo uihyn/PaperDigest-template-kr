@@ -19,7 +19,7 @@ from pathlib import Path
 
 from . import review
 from .config import Config
-from .lang import say
+from .lang import many, say
 from .models import Paper
 from .periods import Period
 from .render import authors_text, journal_text
@@ -183,10 +183,10 @@ class _Body:
                        f"{must}점 이상은 주요 결과 5개, 나머지는 3개로 짧게.",
                        f"papers with {floor} points or more, and papers with an 'Author to follow' line, in order of score "
                        f"({rule.count_label}). {must} points or more get 5 main results. Keep the others short, with 3.")
-        return say(f"{must}점 이상을 점수 높은 순으로 최대 {rule.max_papers}편. 모자라면 {review.FILL_FLOOR}점 이상에서 다음 점수 순으로 "
-                   f"{rule.min_papers}편까지 채웁니다. 주요 결과는 5개.",
-                   f"up to {rule.max_papers} papers with {must} points or more, in order of score. If there are too few, add "
-                   f"the next best with {review.FILL_FLOOR} points or more until there are {rule.min_papers}. 5 main results each.")
+        return say(f"{must}점 이상을 점수 높은 순으로 최대 {rule.max_picks}편. 모자라면 {review.FILL_FLOOR}점 이상에서 다음 점수 순으로 "
+                   f"{rule.min_picks}편까지 채웁니다. 주요 결과는 5개.",
+                   f"up to {many(rule.max_picks, 'paper')} with {must} points or more, in order of score. If there are too few, add "
+                   f"the next best with {review.FILL_FLOOR} points or more until there are {rule.min_picks}. 5 main results each.")
 
     def shape(self) -> list[str]:
         """답의 모양: 이 부탁에 든 실제 메일 이름과 논문 id 로 만든 보기."""

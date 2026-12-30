@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import lang
@@ -21,6 +21,8 @@ WEEKDAYS = {
     "토": 5, "토요일": 5, "sat": 5, "saturday": 5,
     "일": 6, "일요일": 6, "sun": 6, "sunday": 6,
 }
+# 한 통의 최대 논문 수(max_papers)를 정하려는 사람에게 권하는 수. 처음에는 제한이 없다 (설치 페이지의 lib.js 도 같은 수)
+SUGGESTED = {"daily": 15, "weekly": 5, "monthly": 10, "quarterly": 10}
 
 
 class ConfigError(ValueError):
@@ -30,17 +32,23 @@ class ConfigError(ValueError):
 @dataclass
 class PeriodConfig:
     enabled: bool = True
-    min_papers: int = 2
-    max_papers: int = 5
+    min_picks: int = 2                     # AI 가 요약할 꼭 볼 논문의 수. config.toml 의 papers = "2-5"
+    max_picks: int = 5
+    max_papers: int = 0                    # 한 통에 실을 최대 논문 수 (제목만 보이는 논문까지). 0 이면 제한 없음
 
     @property
     def count_label(self) -> str:
-        """'2~5편'. 영어로는 수만 ('2–5'), 세는 말은 문장에 맞게 붙인다."""
-        if not self.min_papers:
-            return say(f"최대 {self.max_papers}편", f"up to {self.max_papers}")
-        if self.min_papers == self.max_papers:
-            return say(f"{self.max_papers}편", f"{self.max_papers}")
-        return say(f"{self.min_papers}~{self.max_papers}편", f"{self.min_papers}–{self.max_papers}")
+        """요약할 논문 수: '2~5편'. 영어로는 수만 ('2–5'), 세는 말은 문장에 맞게 붙인다."""
+        if not self.min_picks:
+            return say(f"최대 {self.max_picks}편", f"up to {self.max_picks}")
+        if self.min_picks == self.max_picks:
+            return say(f"{self.max_picks}편", f"{self.max_picks}")
+        return say(f"{self.min_picks}~{self.max_picks}편", f"{self.min_picks}–{self.max_picks}")
+
+    @property
+    def papers_label(self) -> str:
+        """'2~5편', 영어로는 세는 말까지 ('2–5 papers', '1 paper')."""
+        return say(self.count_label, f"{self.count_label} paper{'' if self.max_picks == 1 else 's'}")
 
 
 @dataclass
@@ -48,7 +56,8 @@ class Config:
     timezone: str = "Asia/Seoul"
     send_time: dt.time = dt.time(7, 0)
     daily_enabled: bool = True
-    daily_max_cards: int = 15
+    daily_max_papers: int = 0              # 매일 메일 한 통에 실을 최대 논문 수. 0 이면 제한 없음 (정기 메일은 PeriodConfig.max_papers)
+    daily_max_cards: int = 15              # 카드로 보일 최대 편수. 넘는 논문은 제목만
     daily_min_card_score: float = 3.0
     daily_send_when_empty: bool = False
     daily_summaries: int = 10              # 매일 메일에서 AI 가 요약할 최대 편수 (0 이면 요약 없이 초록 발췌만)
@@ -81,9 +90,13 @@ class Config:
                                   f"Unknown timezone '{self.timezone}' (use a name such as America/New_York).")) from None
 
     def period(self, kind: str) -> PeriodConfig:
+        """이 메일의 규칙. 최대 논문 수를 정했으면 요약할 논문도 그 안에서 (싣지 않을 논문은 요약하지 않는다)."""
         if kind == "daily":     # 최소 편수 없음: 요약할 만한 논문이 없으면 요약도 없다
-            return PeriodConfig(self.daily_reviewed, 0, self.daily_summaries)
-        return {"weekly": self.weekly, "monthly": self.monthly, "quarterly": self.quarterly}[kind]
+            rule = PeriodConfig(self.daily_reviewed, 0, self.daily_summaries, self.daily_max_papers)
+        else:
+            rule = {"weekly": self.weekly, "monthly": self.monthly, "quarterly": self.quarterly}[kind]
+        most = rule.max_papers or rule.max_picks
+        return replace(rule, min_picks=min(rule.min_picks, most), max_picks=min(rule.max_picks, most))
 
     @property
     def daily_reviewed(self) -> bool:
@@ -124,6 +137,8 @@ def _bool(value, name: str) -> bool:
 
 
 def _int(value, name: str, lo: int, hi: int) -> int:
+    if isinstance(value, str) and (m := re.fullmatch(r"\s*(\d{1,5})\s*편?\s*", value)):      # 따옴표로 감싸 적어도 되게
+        value = int(m.group(1))
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not lo <= value <= hi:
         raise ConfigError(say(f"{name} 은(는) {lo}~{hi} 사이의 수로 적어 주세요 (지금: {value!r}).",
                               f"{name} must be a number from {lo} to {hi} (now: {value!r})."))
@@ -172,6 +187,8 @@ def parse(text: str, workflow: Path | None = None) -> Config:
     daily = raw.get("daily", {})
     if "enabled" in daily:
         cfg.daily_enabled = _bool(daily["enabled"], "daily.enabled")
+    if "max_papers" in daily:
+        cfg.daily_max_papers = _int(daily["max_papers"], "daily.max_papers", 0, 100)
     if "max_cards" in daily:
         cfg.daily_max_cards = _int(daily["max_cards"], "daily.max_cards", 1, 100)
     if "min_card_score" in daily:
@@ -183,11 +200,13 @@ def parse(text: str, workflow: Path | None = None) -> Config:
 
     for kind in ("weekly", "monthly", "quarterly"):
         sec = raw.get(kind, {})
-        pc = cfg.period(kind)
+        pc = getattr(cfg, kind)
         if "enabled" in sec:
             pc.enabled = _bool(sec["enabled"], f"{kind}.enabled")
+        if "max_papers" in sec:
+            pc.max_papers = _int(sec["max_papers"], f"{kind}.max_papers", 0, 100)
         if "papers" in sec:
-            pc.min_papers, pc.max_papers = _papers(sec["papers"], kind)
+            pc.min_picks, pc.max_picks = _papers(sec["papers"], kind)
         if kind == "weekly" and "weekday" in sec:
             w = str(sec["weekday"]).strip().lower()
             if w not in WEEKDAYS:

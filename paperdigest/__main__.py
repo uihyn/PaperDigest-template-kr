@@ -80,18 +80,22 @@ def describe_settings(cfg: Config, ints: Interests) -> list[str]:
     if not cfg.enabled("daily"):
         daily = say("끔", "off")
     elif cfg.daily_reviewed:
-        daily = say(f"켬 (AI 요약 최대 {cfg.daily_summaries}편)", f"on (up to {cfg.daily_summaries} AI summaries)")
+        ai = cfg.period("daily").max_picks
+        daily = say(f"켬 (AI 요약 최대 {ai}편)", f"on (up to {many(ai, 'AI summary', 'AI summaries')})")
     else:
         daily = say("켬 (AI 요약 끔)", "on (AI summaries off)")
     parts = [say("메일 시각", "mail at") + f" {cfg.send_time.strftime('%H:%M')} ({cfg.timezone})",
              say("매일 메일", "daily mail") + f" {daily}"]
     if cfg.enabled("weekly"):
         day = weekday_name(cfg.weekly_day)
-        parts.append(say(f"주간 {day}요일 {cfg.weekly.count_label}", f"weekly on {day}, {cfg.weekly.count_label} papers"))
+        parts.append(say(f"주간 {day}요일 {cfg.period('weekly').papers_label}", f"weekly on {day}, {cfg.period('weekly').papers_label}"))
     if cfg.enabled("monthly"):
-        parts.append(say(f"월간 1일 {cfg.monthly.count_label}", f"monthly on the 1st, {cfg.monthly.count_label} papers"))
+        parts.append(say(f"월간 1일 {cfg.period('monthly').papers_label}", f"monthly on the 1st, {cfg.period('monthly').papers_label}"))
     if cfg.enabled("quarterly"):
-        parts.append(say(f"분기 {cfg.quarterly.count_label}", f"quarterly, {cfg.quarterly.count_label} papers"))
+        parts.append(say(f"분기 {cfg.period('quarterly').papers_label}", f"quarterly, {cfg.period('quarterly').papers_label}"))
+    limits = ", ".join(say(f"{korean} {most}편", f"{english.lower()} {most}") for kind, (korean, english) in periods.KIND_NAMES.items()
+                       if cfg.enabled(kind) and (most := cfg.period(kind).max_papers))
+    parts.append(say(f"한 통의 최대 논문 수 {limits or '제한 없음'}", f"most papers in one mail: {limits or 'no limit'}"))
     lines = [say("✔ 설정 파일(config.toml): ", "✔ Settings (config.toml): ") + " · ".join(parts)]
     for p in ints.profiles:
         head = say(f"테마 '{p.name}'", f"Theme '{p.name}'") if p.name else interests_file()
