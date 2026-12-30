@@ -1,4 +1,4 @@
-# PaperDigest 설정: 메일 시각과 정기 메일 편수
+# PaperDigest 설정: 메일 시각과 메일에 실을 논문 수
 #   관심사(키워드·주목 저자·연구 요약)는 관심사.md 에, 메일 주소와 비밀번호는 GitHub Secrets 에 넣습니다.
 #   고칠 때 따옴표("")와 = 기호는 그대로 두세요. 고친 뒤 Actions → 논문 메일 → Run workflow → '점검' 으로 확인할 수 있습니다.
 
@@ -7,6 +7,7 @@ send_time = "07:00"        # 매일·정기 메일을 보내는 시각 (06:50~07
 
 [daily]                    # 일일 새 논문: 매일 아침, 새로 들어온 관심 논문
 enabled = true
+max_papers = 0             # 한 통에 실을 최대 논문 수. 0 은 제한 없음 (정한다면 15 추천). 점수가 높은 논문부터 싣고 넘는 논문은 뺌
 max_cards = 15             # 카드로 보여 줄 최대 편수 (넘는 논문은 제목만)
 min_card_score = 3         # 관심사 점수(20점 만점)가 이보다 낮은 논문은 제목만
 send_when_empty = false    # 새 논문이 없는 날도 보낼지
@@ -15,14 +16,17 @@ summaries = 10             # AI(Claude, ChatGPT, Gemini)가 하루에 요약할 
 [weekly]                   # 주간 주목 논문: 지난주 꼭 볼 논문 (AI 평가·요약)
 enabled = true
 weekday = "월"
-papers = "2-5"
+max_papers = 0             # 한 통에 실을 최대 논문 수. 0 은 제한 없음 (정한다면 5 추천)
+papers = "2-5"             # AI 가 요약해 카드로 보여 줄 꼭 볼 논문 수 (나머지는 제목만)
 
 [monthly]                  # 월간 주목 논문: 매달 1일, 지난달 꼭 볼 논문
 enabled = true
+max_papers = 0             # 0 은 제한 없음 (정한다면 10 추천)
 papers = "3-10"
 
 [quarterly]                # 분기 주목 논문: 1·4·7·10월 1일, 지난 분기 꼭 볼 논문
 enabled = true
+max_papers = 0             # 0 은 제한 없음 (정한다면 10 추천)
 papers = "10"
 
 [review]                   # 정기 메일의 AI 평가·요약
