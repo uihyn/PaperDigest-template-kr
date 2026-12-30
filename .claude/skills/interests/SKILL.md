@@ -40,7 +40,7 @@ description: 논문 메일(PaperDigest)의 관심사.md 를 채우거나 검토�
 | `## 연구 주장` | 한 줄에 하나 (가설) | `- piRNAs recognize targets through imperfect pairing` |
 | `## 키워드` | 같은 뜻은 쉼표로 한 줄에. 끝 `*` 는 그 말로 시작하는 낱말 전부 (한 낱말에만) | `- P granule, germ granule` |
 | | 끝에 `(함께: …)` 를 붙이면 제목·초록에 그 낱말 중 하나가 같이 있어야 걸림 | `- PIWI (함께: piRNA, germline)` |
-| | 앞에 `이름:` 을 붙이면 메일에서 그 이름으로 묶음 | `- 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)` |
+| | 앞에 `이름:` 을 붙이면 메일에 그 이름으로 보임 | `- 핵 RNAi: NRDE-2, HRDE-1 (함께: elegans)` |
 | `## 주목 저자` | 이름 (PubMed 표기도 됨), 흔한 이름은 `(함께: …)` | `- Julie M. Claycomb`, `- Lee HC (함께: piRNA)` |
 | `## 제외어` | 있으면 뺄 말, `(예외: …)` 가 함께 있으면 빼지 않음 | `- cancer, tumor (예외: germline)` |
 | `## 받을 메일` | (테마에서) 매일·주간·월간·분기·전부·없음 (적지 않으면 전부) | `- 매일, 주간` |

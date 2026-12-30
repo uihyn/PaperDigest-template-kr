@@ -29,11 +29,15 @@
   `python3 -m paperdigest interests` 로 읽히는지와 Europe PMC 검색 수(8번 이하 권장)를 봄.
   연구자가 아는 것만 적으면 AI 가 interests 스킬(채팅은 `README.md` 3단계의 요청문)로 나머지를 채우고, 다 채운 관심사는 검토함.
   빈 양식은 `tests/fixtures/관심사-빈칸.md` (공유용 저장소의 `관심사.md`). 빈칸 줄(`- `)은 `interests.py`·`edit.py` 가 건너뜀.
-- `config.toml`: 메일 시각·편수와 일일 요약 편수(`[daily] summaries`, 0 이면 끔) (`paperdigest/config.py`). `timezone` 이 없으면 자동 실행 파일의 `timezone:` 줄을 읽음 (영어판).
+- `config.toml`: 메일 시각, 메일마다 한 통의 최대 논문 수(`max_papers`, 처음 값 0 은 제한 없음), 카드로 보여 줄 편수(`max_cards`, 정기 메일은 `papers`), 일일 요약 편수(`[daily] summaries`, 0 이면 끔) (`paperdigest/config.py`). `timezone` 이 없으면 자동 실행 파일의 `timezone:` 줄을 읽음 (영어판).
 - `paperdigest/europepmc.py`: 논문 찾기. Europe PMC 하나로 PubMed(MED)와 프리프린트(PPR)를 `FIRST_IDATE`(처음 색인된 날) 범위로 찾고,
   전문은 `FullText` 가 PMC(NCBI efetch 먼저, 안 되면 Europe PMC)·bioRxiv 에서 받음. 모은 뒤에 PMC 번호가 생기는 논문이 많아 `find_pmcids`(NCBI ID 변환기)로 하루 한 번 다시 확인함 (`run.refresh_pmcids`). 429·5xx·연결 끊김은 `SourceError(transient=True)`: 10·30·60초 쉬며 다시 묻고, 그래도 안 되면 검색식을 반씩 나눠 다시 찾음. 그래도 안 되면 `run.py` 는 경고(⚠)만 남기고 다음 실행에서 다시 모으며(하루 넘게 계속될 때만 하루 한 번 실패로 알림, 늦게 보내는 매일 메일엔 까닭 한 줄), `점검` 도 ⚠ 로만 표시. 모으기는 보내는 시각 7시간 전부터 (07:00 이면 0시. GitHub 예약 실행이 날마다 4~7시간 늦게 오기도 해서, 자정을 넘겨 도는 저녁 실행도 모으게 함).
 - `paperdigest/match.py`: 관심사 점수 20점 만점 (키워드 제목 3 · 초록 1 을 더해 최대 10 · 주목 저자 5 · 연구 요약 유사도 최대 5), `(함께:)` `(예외:)` 조건.
   메일에는 `관심사 점수 13/20` 처럼 분수로, 카드 글의 관심사 키워드·주목 저자는 굵게(굵은 제목·결론은 형광펜) 보임 (`Matcher.marks`, `render.marked`).
+- 메일에 싣는 차례 (사용자 요청, 2026-12-30): 점수가 높은 논문부터. AI 점수 순이고, AI 평가가 없으면 관심사 점수 순.
+  처음에는 논문 수에 제한이 없고 (사용자 결정), `max_papers` 를 정한 사람의 메일만 그 수에서 끊음. 제목만 보이는 논문도 이 수에 넣고, 빠진 편수는 목록 끝에 한 줄로 알림 (`render.left_out`).
+  추천하는 수(`config.SUGGESTED`, 설치 페이지는 `PD.SUGGESTED`)는 정하려는 사람에게 권하는 값일 뿐, 처음 값으로 쓰지 않음.
+  주목 저자는 점수(5점)로만 위로 올라감. AI 가 낮게 매긴 주목 저자의 논문은 관련 논문 바로 다음에 카드로 보이며, 요약할 논문을 고르는 차례(`review.picks_of`)와 같음.
 - 저자 소속·학술지 IF: `paperdigest/details.py` 가 논문을 모은 뒤에 찾음. 소속은 Europe PMC(학술지 논문)·Crossref(프리프린트)에서, `affiliation.py` 가 '기관, 나라' 로 줄여 보임.
   IF 는 `학술지-IF.md` 의 공식 값(`impact.py`), 표에 없는 학술지는 OpenAlex 의 인용 수와 PubMed 의 논문 수로 어림한 값(`impact.approximate`, `data` 갈래의 `journals.json`, `추정 IF` 로 표시). 덤이라 시간을 정해 두고 찾고,
   못 찾아도 메일은 그대로 보냄. 관심사 점수·AI 점수에는 넣지 않으며 `review start` 와 `ai/request.md` 에도 보이지 않음 (채팅용 첨부 파일에만 적음).
@@ -52,7 +56,7 @@
   3. 무료 채팅: 요약 없이 나간 메일의 첨부 파일 `papers-for-ai-….txt` 를 올려 답을 받고, `메일용으로 줘` 로 받은 JSON 을 GitHub 화면에 붙여 넣음.
 - `paperdigest/review.py`: 위의 명령과, 원격 갈래의 `review/*.json` 을 기록으로 옮기고 다 옮긴 갈래와 main 의 파일을 지우는 일 (`import_reviews`, `clean_up`).
   작업 갈래의 것은 엄격히 검사해(`validate`) 고칠 점이 있으면 갈래에 두고, main 의 답은 너그럽게 읽음(`answer.py`).
-  일일(`daily-<날짜>`)은 4점 이상과 주목 저자의 논문을 최대 `summaries` 편 요약하고, 정기 메일은 꼭 볼 논문만 (`picks_of`).
+  일일(`daily-<날짜>`)은 4점 이상과 주목 저자의 논문을 최대 `summaries` 편(`max_papers` 를 넘지 않게) 요약하고, 정기 메일은 꼭 볼 논문만 (`picks_of`).
 - `paperdigest/ask.py`: 2·3번 길의 부탁 글. '평가 기준'과 '요약 쓰는 법'은 `.claude/skills/paper-review/SKILL.md` 의 같은 제목에서 그대로 가져오므로 그 제목은 바꾸지 않음.
 - `paperdigest/wake.py`: `review collect` — 새벽에 오늘 논문이 아직 안 모였으면 `gh` 로 Actions 를 깨우고 기다림 (모으기는 언제나 Actions 가 함). 2번 길의 AI 는 깨우지 못함.
 - `paperdigest/render.py`, `mailer.py`: 메일 HTML·글(메일 창구 답장 포함), SMTP 보내기.
@@ -65,9 +69,10 @@
   복사해 주는 글(`docs/requests.js`)은 README.md, 빈 관심사 양식, `tools/morning-alarm.gs` 에서 옮겨 온 것이라 `python3 tests/test_docs.py --write` 로만 다시 만듭니다.
   자동 설정은 사용자가 그 저장소 하나에만, 하루 동안 쓰게 만든 GitHub 열쇠로 브라우저에서 곧바로 합니다. 열쇠와 앱 비밀번호는 창을 닫으면 사라지는 `secret` 에만 두고 저장·주소·기록·오류에 남기지 않습니다. 남의 코드나 다른 주소를 부르지 않습니다(CSP).
   이미 있는 관심사와 비밀값은 물어보고 바꿉니다. 열쇠 없이 직접 하는 길과, AI 를 쓰지 않거나 무료 계정만 있는 길도 끝까지 이어져야 합니다.
-  첫 메일이 온 뒤에는 고르는 일 둘(아침 알람, AI 요약)을 같은 크기의 질문으로 하나씩 묻고, 고른 사람만 따라 하게 합니다 (사용자 요청). 건너뛴 것은 마지막 화면에서 다시 고를 수 있습니다. 주소 끝에 `#alarm` 을 붙이면 이미 설치한 사람이 알람만 답니다.
+  첫 메일이 온 뒤에는 고르는 일 셋(최대 논문 수, 아침 알람, AI 요약)을 같은 크기의 질문으로 하나씩 묻고, 고른 사람만 따라 하게 합니다 (사용자 요청). 건너뛴 것은 마지막 화면에서 다시 고를 수 있습니다. 주소 끝에 `#alarm` 을 붙이면 이미 설치한 사람이 알람만 답니다.
+  최대 논문 수는 정하려는 사람에게만 추천하는 수를 채워 보여 주고, 원하는 수로 바꾸게 합니다 (사용자 요청). 열쇠가 있으면 `config.toml` 의 그 숫자만 바꿔 저장하고(`PD.setMost`), 없으면 GitHub 화면에서 직접 바꾸게 합니다.
   알람에는 그 저장소의 실행만 다룰 수 있는 열쇠를 따로 만들어 씁니다. 이 열쇠도 `secret` 에만 두고, 사용자의 Google 에 붙여 넣을 글에만 넣습니다. 알람이 울렸는지는 GitHub 에 새로 생긴 실행을 보고 압니다.
-  걸리는 시간은 `map.js` 의 `PARTS` 에 적은 어림값이고, 첫 화면(기본 설치와 고르는 일을 따로)과 구조 그림에 나옵니다.
+  걸리는 시간은 `map.js` 의 `PARTS` 에 적은 어림값이고, 첫 화면(기본 설치와 고르는 일을 따로)과 구조 그림에 나옵니다. 최대 논문 수를 고르는 1분은 기본 설치에 넣어 셉니다.
   '지금 보내기'가 끝나면 `run.leave_result` 가 결과(`state.json` 의 `last`: 보낸 메일 수, 찾은 논문 수, 못 보낸 까닭의 이름)를 곧바로 올리고, 페이지가 그것을 읽어 다음에 할 일을 보여 줍니다.
 - 실행 기록은 `data` 갈래에 있습니다 (Actions 가 `.data/` 에 붙여 씀). main 에는 기록을 커밋하지 않고, 손으로 고치지 않습니다.
   main 의 `review/` 에 저장된 답은 Actions 가 곧 옮기고 지웁니다.
