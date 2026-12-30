@@ -58,12 +58,11 @@ class MatcherTest(unittest.TestCase):
         cls.m = Matcher(sample_interests().profiles[0])
         cls.papers = {p.key: p for p in sample_papers()}
 
-    def test_noted_authors_and_groups(self):
+    def test_noted_authors_and_names(self):
         tm = self.m.evaluate(self.papers["MED:41500001"])
         self.assertIsNotNone(tm)
         self.assertIn("Craig C. Mello", tm.noted)
         self.assertIn("Hae-Chan Lee", tm.noted)
-        self.assertIn("PRG-1 (C. elegans PIWI)", tm.groups)
         self.assertIn("PRG-1 (C. elegans PIWI) (제목)", tm.labels)
         self.assertIn("piRNA", tm.labels)
         self.assertGreater(tm.score, 15)
@@ -120,7 +119,7 @@ class MatcherTest(unittest.TestCase):
         self.assertIsNone(self.m.evaluate(p))
         p2 = Paper(key="MED:3", source="MED", title="Argonaute proteins in C. elegans", abstract="")
         tm = self.m.evaluate(p2)
-        self.assertIn("선충 Argonaute", tm.groups)
+        self.assertIn("선충 Argonaute (제목)", tm.labels)
 
     def test_noted_author_never_excluded(self):
         p = Paper(key="MED:4", source="MED", title="piRNA pathway and cancer", abstract="cancer patients",

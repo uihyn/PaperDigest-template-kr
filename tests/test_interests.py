@@ -40,7 +40,6 @@ class ReadTest(unittest.TestCase):
         piwi = next(k for k in p.keywords if k.terms == ["PIWI"])
         self.assertIn("germline", piwi.context)
         prg = next(k for k in p.keywords if k.label == "PRG-1 (C. elegans PIWI)")
-        self.assertTrue(prg.named)
         self.assertEqual(prg.terms, ["PRG-1", "piwi-related gene"])
         cancer = p.exclude[1]
         self.assertIn("carcinoma", cancer.terms)
@@ -97,8 +96,7 @@ class ThemeTest(unittest.TestCase):
         self.assertIn("미토파지 연구", b.summary)
         self.assertEqual(len(a.exclude), 1)
         nuclear = a.keywords[1]
-        self.assertEqual((nuclear.label, nuclear.terms, nuclear.context, nuclear.named),
-                         ("핵 RNAi", ["NRDE-2", "HRDE-1"], ["elegans"], True))
+        self.assertEqual((nuclear.label, nuclear.terms, nuclear.context), ("핵 RNAi", ["NRDE-2", "HRDE-1"], ["elegans"]))
         pink = b.keywords[1]   # 예전 ' / 함께:' 표기도 받는다
         self.assertEqual((pink.terms, pink.context), (["PINK1"], ["Parkin"]))
         self.assertEqual(interests.parse(THEMED).get("미토파지").name, "미토파지")

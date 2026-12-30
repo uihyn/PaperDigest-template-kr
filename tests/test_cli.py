@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from paperdigest import __main__ as cli
-from paperdigest import details, europepmc, impact, inbox, review, run, wake
+from paperdigest import config, details, europepmc, impact, inbox, review, run, wake
 from paperdigest.mailer import Secrets
 from paperdigest.match import Matcher
 from paperdigest.store import Store, open_data
@@ -188,6 +188,16 @@ class CliTest(unittest.TestCase):
         Store(open_data(self.t.repo, create=True), dt.date(2026, 12, 15)).commit("첫 기록")
         with mock.patch.dict(os.environ, {"PAPERDIGEST_NOW": "2026-12-16T21:37"}):
             self.assertIn("기다리는 메일이 없습니다", self.cli("review", "pending")[1])
+
+    def test_settings_show_most_papers(self):
+        """점검과 interests 의 첫 줄에서 메일마다 최대 몇 편인지 볼 수 있다."""
+        ints = cli.load_settings(self.t.repo)[1]
+        for text, want in (("", "매일 메일 켬 (AI 요약 최대 10편) · 주간 월요일 2~5편 · 월간 1일 3~10편 · 분기 10편 · 한 통의 최대 논문 수 제한 없음"),
+                           ("[daily]\nmax_papers = 6\nsummaries = 0\n[weekly]\nmax_papers = 4\n",
+                            "매일 메일 켬 (AI 요약 끔) · 주간 월요일 2~4편 · 월간 1일 3~10편 · 분기 10편 · 한 통의 최대 논문 수 일일 6편, 주간 4편"),
+                           ("[daily]\nenabled = false\nmax_papers = 6\n", "매일 메일 끔 · 주간 월요일 2~5편 · 월간 1일 3~10편 · 분기 10편 · 한 통의 최대 논문 수 제한 없음")):
+            line = cli.describe_settings(config.parse(text), ints)[0]
+            self.assertTrue(line.endswith(want), line)
 
     def test_too_many_searches_warns(self):
         path = self.t.repo / "관심사.md"

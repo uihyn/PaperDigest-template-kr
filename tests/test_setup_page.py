@@ -14,7 +14,7 @@ import subprocess
 import unittest
 import urllib.parse
 
-from paperdigest import config, europepmc, interests, mailer, run, wake
+from paperdigest import config, europepmc, interests, mailer, periods, run, wake
 from paperdigest.store import DATA_BRANCH
 
 from helpers import FIXTURES, HANGUL, INTERESTS, ROOT, ENGLISH_INTERESTS
@@ -207,6 +207,16 @@ class SameNamesTest(unittest.TestCase):
             self.assertIn(next(iter(e.forms)), self.app)                       # 관심사.md, interests.md
             self.assertIn(e.manual, self.app)
 
+    def test_most_papers(self):
+        """권하는 최대 논문 수는 프로그램과 같고, 손으로 고치는 사람에게 말하는 차례는 설정 파일의 차례와 같다."""
+        numbers = ", ".join(f"{kind}: {n}" for kind, n in config.SUGGESTED.items())
+        self.assertIn(f"PD.SUGGESTED = {{ {numbers} }};", self.lib)
+        names = re.findall(r'\["(\w+)", say\("(\S+?)", "(\S+?)"\), say\(', self.app[self.app.index("const MAILS ="):].split("\n")[0])
+        self.assertEqual(names, [(kind, *periods.KIND_NAMES[kind]) for kind in config.SUGGESTED])
+        for e in EDITIONS:
+            lines = re.findall(r"^(?:\[(\w+)\]|(max_papers) = 0 +#)", e.read("config.toml"), re.M)
+            self.assertEqual([lines[i - 1][0] for i, (_, name) in enumerate(lines) if name], list(config.SUGGESTED))
+
     def test_secrets(self):
         names = {"SMTP_USER", "SMTP_PASSWORD", "DIGEST_TO"}
         self.assertEqual(set(mailer.Secrets("", "", []).missing()), names)
@@ -287,6 +297,23 @@ class NodeTest(unittest.TestCase):
         names = [(kind, n) for kind, all_names in interests._SECTIONS.items() if kind != "queries" for n in all_names]
         got = node("return data.map(([, n]) => { const r = PD.readInterests(`## ${n}\\n- Some Word`); return Object.keys(r).find((k) => k === 'summary' ? r[k] : Array.isArray(r[k]) && k !== 'themes' && r[k].length); });", names)
         self.assertEqual(got, [{"groups": "keywords"}.get(kind, kind) for kind, _ in names])
+
+    def test_most_papers(self):
+        """설정 파일에서 최대 논문 수만 바꾸고 나머지는 글자 하나 건드리지 않는다. 그 줄이 없는 예전 파일이면 손대지 않는다."""
+        for e in EDITIONS:
+            text, most = e.read("config.toml"), {"daily": 7, "weekly": 0, "monthly": 100, "quarterly": 12}
+            got = node("const text = PD.setMost(data.text, data.most); return [text, PD.setMost(text, data.most), PD.setMost(data.text, { ...data.most, daily: 0, monthly: 0, quarterly: 0 })];", {"text": text, "most": most})
+            cfg = config.parse(got[0])
+            self.assertEqual({kind: cfg.period(kind).max_papers for kind in most}, most)
+            self.assertEqual(got[1:], [got[0], text])                                    # 다시 적어도 그대로, 0 으로 되돌리면 처음 파일
+            before, after = text.splitlines(), got[0].splitlines()
+            changed = [(a, b) for a, b in zip(before, after, strict=True) if a != b]
+            self.assertEqual([(a.split("=")[0], a.index("#"), a[a.index("#"):]) for a, _ in changed], [(b.split("=")[0], b.index("#"), b[b.index("#"):]) for _, b in changed])       # 설명은 제자리
+            self.assertEqual(len(changed), 3)
+        odd = '[daily]\r\nmax_papers="15"\r\n[weekly]\r\n  max_papers = 5 # 다섯\r\n[review]\r\nmax_papers = 9\r\n'
+        self.assertEqual(node('return PD.setMost(data, { daily: 8, weekly: 100 });', odd),
+                         '[daily]\r\nmax_papers=8\r\n[weekly]\r\n  max_papers = 100 # 다섯\r\n[review]\r\nmax_papers = 9\r\n')
+        self.assertIsNone(node("return PD.setMost(data, PD.SUGGESTED);", re.sub(r"(?m)^max_papers.*\n", "", EDITIONS[0].read("config.toml"), count=1)))
 
     def test_searches_like_the_program(self):
         terms = ["mitophagy", "PINK1", "C. elegans", "autophag*", "stress granule*", 'the "P body"', "kinesis", "α-synuclein"]

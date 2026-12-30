@@ -272,6 +272,20 @@ class RunTest(RunBase):
                          ((dt.date(2027, 1, 31), dt.date(2027, 3, 2)), "일일 새 논문 1편 · 3월 3일"))
         self.assertEqual(len(self.sender.sent), 3)
 
+    def test_most_papers_in_a_mail(self):
+        """최대 논문 수를 정한 사람: 넘어서 일일 메일에서 빠진 논문은 다음 날 다시 오지 않고, 주간 메일의 후보로는 남는다."""
+        self.cfg.daily_max_papers = 1
+        self.run_at(at(14, 6, 55))
+        mail = self.sender.sent[0]
+        self.assertEqual(mail.subject, "일일 새 논문 1편 · 12월 14일")
+        self.assertIn("PRG-1 tolerates seed mismatches", mail.text)                      # 관심사 점수가 높은 쪽
+        self.assertIn("한 통에 최대 1편까지만 실어서, 점수가 낮은 1편은 뺐습니다", mail.text)
+        self.finder.batches = []
+        self.run_at(at(15, 6, 55))
+        self.assertEqual(len(self.sender.sent), 1)
+        self.run_at(at(21, 6, 55))
+        self.assertEqual(self.subjects()[1:], ["주간 주목 논문 후보 2편 · 12월 14~20일"])
+
     def test_schedule_note(self):
         self.assertEqual(run.schedule_note("47 21 * * *", at(14, 6, 50)), "예약 실행: 06:47 예정")
         self.assertEqual(run.schedule_note("47 21 * * *", at(14, 10, 55)),

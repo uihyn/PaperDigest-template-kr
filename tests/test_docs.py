@@ -300,6 +300,14 @@ class SettingsTest(DocTest):
             self.assertEqual(lang.current(), ("ko", "en")[e.side])
             self.assertNotEqual(cfg.timezone, "" if e.side == 0 else config.Config().timezone)
 
+    def test_suggested_numbers(self):
+        """안내에 적은 추천하는 최대 논문 수가 프로그램이 권하는 수(config.SUGGESTED)와 같은지."""
+        for e in self.each():
+            rows = re.findall(r"(?m)^ *\| `\[(\w+)\]` \|[^|]*\| (\d+) \|$", e.read(GUIDE))
+            self.assertEqual([(kind, int(n)) for kind, n in rows], list(config.SUGGESTED.items()))
+            row = next(line for line in e.read(e.manual).splitlines() if "`max_papers`" in line and "`[quarterly]`" in line)
+            self.assertEqual([int(n) for n in re.findall(r"[1-9]\d*", row)], list(config.SUGGESTED.values()))
+
     def test_choices_in_actions(self):
         """Actions 에서 고르는 일의 이름은 프로그램이 알아듣는 이름과 같아야 한다."""
         for e, name in self.each(WORKFLOW):

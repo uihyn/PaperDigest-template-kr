@@ -2,13 +2,15 @@
 
 import copy
 import datetime as dt
+import os
 import re
 import unittest
+from unittest import mock
 
 from paperdigest import periods, render
 from paperdigest.ask import Ask
 from paperdigest.match import Matcher
-from paperdigest.models import Author, Impact, Paper
+from paperdigest.models import Author, Impact, Paper, ThemeMatch
 
 from helpers import sample_config, sample_interests, sample_papers
 
@@ -178,7 +180,7 @@ class MailTest(unittest.TestCase):
         week = periods.parse_id("weekly-2026-12-21")
         fallback = render.periodic(week, self.profile, self.cfg, papers, None, [])
         sec = {"theme": "", "scores": {p.key: {"score": 3, "reason": "이유"} for p in papers}}
-        listed = render.periodic(week, self.profile, self.cfg, papers, sec, [])       # 모두 '함께 평가한 논문' 한 줄로
+        listed = render.periodic(week, self.profile, self.cfg, papers, sec, [])       # 모두 '다음 순위 논문' 한 줄로
         daily = render.daily(papers, self.profile, self.cfg, dt.date(2026, 12, 18))
         for text in (daily.html, daily.text, fallback.html, fallback.text):
             self.assertIn("IF 15.0", text)
@@ -247,6 +249,135 @@ class MailTest(unittest.TestCase):
         month = periods.parse_id("monthly-2027-01-01")
         self.assertTrue(render.periodic(month, self.profile, self.cfg, self.papers, sec, [key], test=True)
                         .subject.startswith("[시험] 월간 주목 논문 1편 · 2026년 12월"))
+
+
+class OrderTest(unittest.TestCase):
+    """점수가 높은 논문부터 싣는다. 처음에는 모두 싣고, 최대 논문 수(max_papers)를 정하면 거기서 끊는다."""
+
+    DAY = dt.date(2026, 12, 18)
+    WEEK = periods.parse_id("weekly-2026-12-21")
+
+    def setUp(self):
+        self.cfg = sample_config()
+        self.profile = sample_interests().profiles[0]
+
+    @staticmethod
+    def papers(*scores: float, noted: tuple[int, ...] = ()) -> list[Paper]:
+        """관심사 점수가 scores 인 논문들. 제목은 '논문 <몇 번째>.', noted 는 주목 저자의 논문."""
+        return [Paper(key=f"MED:{i}", source="MED", pmid=str(i), title=f"논문 {i}.", abstract=f"초록 {i}.", journal="Genes Dev",
+                      themes={"": ThemeMatch(score=s, labels=["piRNA"], noted=["Craig C. Mello"] if i in noted else [])})
+                for i, s in enumerate(scores, 1)]
+
+    @staticmethod
+    def shown(text: str) -> list[int]:
+        """메일 글에 나오는 논문의 차례."""
+        return [int(n) for n in dict.fromkeys(re.findall(r"논문 (\d+)\.", text))]
+
+    @staticmethod
+    def rated(papers: list[Paper], *scores: int, summaries: int = 0) -> dict[str, dict]:
+        body = {"basis": "abstract", "conclusions": ["결론."], "results": ["결과."], "relevance": ["관련성."]}
+        return {p.key: {"score": s, "reason": f"이유 {p.pmid}", "summary": body if i < summaries else None, "by": "Claude"}
+                for i, (p, s) in enumerate(zip(papers, scores))}
+
+    def daily(self, papers, most: int = 0, **kw):
+        self.cfg.daily_max_papers = most
+        return render.daily(papers, self.profile, self.cfg, self.DAY, **kw)
+
+    def test_interest_score_order(self):
+        """요약이 없는 날: 주목 저자도 묶음도 따로 없이 점수 순. 3점 미만은 맨 아래에 제목만."""
+        mail = self.daily(self.papers(6, 12, 2, 9, 9.4, 3, noted=(1,)))
+        self.assertEqual((self.shown(mail.text), self.shown(mail.html)), ([2, 5, 4, 1, 6, 3],) * 2)
+        self.assertNotIn("주목 저자의", mail.html)
+        self.assertIn("그 밖에 관심사가 조금 겹친 논문 1편", mail.html)
+        self.assertEqual(re.findall(r">#(\d)</div>", mail.html), list("12345"))                # 카드 번호는 순위
+        self.assertNotIn("뺐습니다", mail.html + mail.text)
+
+    def test_all_papers_without_a_limit(self):
+        """제한이 없으면 카드로 다 보이지 못한 논문도 제목은 모두 나온다. 아주 많을 때만 제목도 60편까지."""
+        papers = self.papers(*(20 - i / 10 for i in range(90)))
+        self.cfg.daily_max_cards = 4
+        mail = self.daily(papers[:30])
+        self.assertEqual((mail.subject, self.shown(mail.html)), ("일일 새 논문 30편 · 12월 18일", list(range(1, 31))))
+        self.assertIn("그 밖의 논문 26편", mail.html)
+        self.assertNotIn("뺐습니다", mail.html + mail.text)
+        many = self.daily(papers)
+        self.assertEqual((self.shown(many.html), self.shown(many.text)), (list(range(1, 65)), list(range(1, 91))))
+        self.assertIn("그 밖의 논문 86편 가운데 60편", many.html)
+        rated = self.daily(papers[:9], reviews=self.rated(papers, 9, 8, 7, 6, 5, 4, 3, 2, 1))
+        self.assertIn("그 밖의 논문 5편", rated.html)                                     # 관련 논문(4~6점)도 카드 자리가 없으면 제목만
+
+    def test_cut_at_most_papers(self):
+        mail = self.daily(self.papers(6, 12, 2, 9, 9.4, 3, noted=(1,)), most=3)
+        self.assertEqual(mail.subject, "일일 새 논문 3편 · 12월 18일")
+        self.assertEqual((self.shown(mail.text), self.shown(mail.html)), ([2, 5, 4],) * 2)
+        self.assertIn(">새 논문 3편</div>", mail.html)
+        self.assertRegex(mail.html, r"새로 들어온 관심 논문 6편 가운데 <b[^>]*>3편</b> · 관심사 점수\(20점 만점\)가 높은 순")
+        for text in (mail.html, mail.text):
+            self.assertIn("한 통에 최대 3편까지만 실어서, 점수가 낮은 3편은 뺐습니다 (주목 저자 1편 포함).", text)
+        titles = self.daily(self.papers(6, 2, 2, 1), most=2)                                    # 제목만 보이는 논문도 센다
+        self.assertEqual(self.shown(titles.html), [1, 2])
+        self.assertIn("점수가 낮은 2편은 뺐습니다.", titles.html)
+
+    def test_cut_by_ai_score(self):
+        """AI 가 평가한 날은 AI 점수 순. 제목 줄의 꼭 볼 논문 수는 실은 것만 센다."""
+        papers = self.papers(12, 11, 10, 9, 8, 7, noted=(6,))
+        mail = self.daily(papers, reviews=self.rated(papers, 2, 8, 5, 9, 7, 1))
+        self.assertEqual(self.shown(mail.text), [4, 2, 5, 3, 6, 1])                              # 6: 주목 저자, 1: 키워드만 겹침
+        self.assertIn("꼭 볼 논문 3편 · Claude 평가가 높은 순", mail.html)
+        cut = self.daily(papers, most=2, reviews=self.rated(papers, 2, 8, 5, 9, 7, 1))
+        self.assertEqual((self.shown(cut.text), self.shown(cut.html)), ([4, 2],) * 2)
+        self.assertIn("꼭 볼 논문 2편 · Claude 평가가 높은 순", cut.html)
+        self.assertIn("점수가 낮은 4편은 뺐습니다 (꼭 볼 논문 점수 1편, 주목 저자 1편 포함).", cut.text)
+
+    def test_periodic(self):
+        """정기 메일: 꼭 볼 논문은 카드로, 나머지는 다음 점수부터 제목만. 최대 논문 수를 정했으면 남은 자리만큼만 싣고 그다음은 뺀다."""
+        papers = self.papers(7, 8, 9, 10, 11, 12, 13)
+        sec = {"theme": "", "scores": self.rated(papers, 8, 3, 7, 6, 2, 9, 5), "summaries": {}}
+        everything = render.periodic(self.WEEK, self.profile, self.cfg, papers, sec, ["MED:6", "MED:1", "MED:3"], by="Claude")
+        self.assertEqual((everything.subject, self.shown(everything.html)), ("주간 주목 논문 3편 · 12월 14~20일", [6, 1, 3, 4, 7, 2, 5]))
+        self.assertIn("함께 평가한 논문 4편", everything.html)
+        waiting = render.periodic(self.WEEK, self.profile, self.cfg, papers, None, [])           # AI 요약이 없으면 관심사 점수 순
+        self.assertEqual((waiting.subject, self.shown(waiting.html)), ("주간 주목 논문 후보 5편 · 12월 14~20일", [7, 6, 5, 4, 3, 2, 1]))
+        self.assertIn("다음 순위 후보 2편", waiting.html)
+        self.assertNotIn("뺐습니다", everything.html + everything.text + waiting.html + waiting.text)
+
+        self.cfg.weekly.max_papers = 5
+        mail = render.periodic(self.WEEK, self.profile, self.cfg, papers, sec, ["MED:6", "MED:1", "MED:3"], by="Claude")
+        self.assertEqual((mail.subject, self.shown(mail.html)), ("주간 주목 논문 3편 · 12월 14~20일", [6, 1, 3, 4, 7]))
+        self.assertIn("함께 평가한 논문 2편", mail.html)
+        for text in (mail.html, mail.text):
+            self.assertIn("한 통에 최대 5편까지만 실어서, 점수가 낮은 2편은 뺐습니다.", text)
+        self.cfg.weekly.max_papers = 6
+        self.assertIn("다음 순위 후보 1편", render.periodic(self.WEEK, self.profile, self.cfg, papers, None, []).html)      # 카드 5편과 제목 1편
+        self.cfg.weekly.max_papers = 2
+        few = render.periodic(self.WEEK, self.profile, self.cfg, papers, sec, ["MED:6", "MED:1"], by="Claude")
+        self.assertEqual(self.shown(few.html), [6, 1])
+        self.assertIn("점수가 낮은 5편은 뺐습니다 (꼭 볼 논문 점수 1편 포함).", few.html)
+        candidates = render.periodic(self.WEEK, self.profile, self.cfg, papers, None, [])
+        self.assertEqual((candidates.subject, self.shown(candidates.html)), ("주간 주목 논문 후보 2편 · 12월 14~20일", [7, 6]))
+        self.assertIn("점수가 낮은 5편은 뺐습니다.", candidates.html)
+
+    def test_more_papers_after_the_summaries(self):
+        """요약이 온 뒤에 요약할 편수를 늘리면 요약이 없는 논문은 초록에서 고른 문장으로 보인다."""
+        papers = self.papers(9, 8)
+        sec = {"theme": "", "scores": self.rated(papers, 9, 8), "summaries": {"MED:1": self.rated(papers, 9, summaries=1)["MED:1"]["summary"]}}
+        html = render.periodic(self.WEEK, self.profile, self.cfg, papers, sec, ["MED:1", "MED:2"], by="Claude").html
+        self.assertIn("초록 (Claude 요약)", html)
+        self.assertIn("초록 발췌 (AI 요약 아님)", html)
+        self.assertIn("Claude 8/10", html)
+        self.assertIn("이유 2", html)
+
+    def test_where_to_change_it(self):
+        """메일 맨 아래에 최대 논문 수와 그것을 정하는 곳. 처음에는 권하는 수도. 저장소를 알면 바로 고치는 화면으로 잇는다."""
+        papers = self.papers(9)
+        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r"}):
+            for mail, kind, now, then in ((self.daily(papers, most=8), "daily", "점수가 높은 순으로 최대 8편. 바꾸려면", "(0 은 제한 없음)"),
+                                          (self.daily(papers), "daily", "제한 없음, 점수가 높은 순. 최대 편수를 정하려면", "(15편 추천)"),
+                                          (render.periodic(self.WEEK, self.profile, self.cfg, papers, None, []), "weekly", "제한 없음", "(5편 추천)")):
+                self.assertRegex(mail.html, rf"<b>논문 수</b> · {re.escape(now)}.* 저장소의 <a href=\"https://github\.com/o/r/edit/main/config\.toml\""
+                                 rf".*\[{kind}\] 의 max_papers 를 고치세요 {re.escape(then)}")
+        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "", "GITHUB_REPOSITORY": ""}):
+            self.assertIn("저장소의 config.toml 에서 [daily] 의", self.daily(papers).html)
 
 
 if __name__ == "__main__":

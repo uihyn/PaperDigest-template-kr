@@ -30,7 +30,7 @@
 
 > Papers with these words in the title or abstract are found (capitals, hyphens and plurals do not matter). Words that mean the same go on one line, separated by commas.   Example) - mitophagy, mitochondrial autophagy
 > For an abbreviation that has other meanings, add (with: …) at the end. It then counts only when one of those words is there too.   Example) - PINK1, Parkin (with: mitochondria)
-> Put 'name:' in front to group papers under that name in the mail.   Example) - Mitophagy receptors: OPTN, NDP52, TAX1BP1 (with: mitophagy)
+> Put 'name:' in front and the mail shows that name.   Example) - Mitophagy receptors: OPTN, NDP52, TAX1BP1 (with: mitophagy)
 
 - 
 - 
@@ -38,7 +38,7 @@
 
 ## Authors to follow
 
-> New papers by these people score higher and come first in the daily mail. Write the full name.   Example) - Richard J. Youle
+> New papers by these people score higher and move up in the mail. Write the full name.   Example) - Richard J. Youle
 > For a common name, add (with: topic words) at the end to find only papers on that topic.
 
 - 

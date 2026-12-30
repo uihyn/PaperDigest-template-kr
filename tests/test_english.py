@@ -115,6 +115,26 @@ class WeekTest(EnglishRun):
         for part in ("2 must-read papers", "Key topics", "targeting", "Claude 9/10"):
             self.assertIn(part, weekly.html)
 
+    def test_most_papers_in_a_mail(self):
+        """최대 논문 수를 정한 사람의 메일: 빠진 편수와 바꾸는 곳."""
+        self.cfg.daily_max_papers = self.cfg.weekly.max_papers = 1
+        with mock.patch.dict(os.environ, GITHUB):
+            self.run_at(at(14, 6, 55))
+            self.finder.batches = []
+            self.run_at(at(21, 6, 55))
+        daily, weekly = self.sender.sent
+        self.assertEqual((daily.subject, weekly.subject),
+                         ("Daily new papers: 1 · Dec 14", "Weekly top papers (candidates): 1 · Dec 14–20"))
+        self.assertIn(">1 of 2 new papers</b> matching your interests", daily.html)
+        left = "One mail holds at most 1 paper, so 1 paper with a lower score was left out (including 1 by authors you follow)."
+        for mail, kind in ((daily, "daily"), (weekly, "weekly")):
+            self.assertIn(left, mail.html)
+            self.assertIn(left, mail.text)
+            self.assertIn(f"at most 1, highest score first. To change it, edit max_papers under [{kind}] in <a href=\"https://github.com/"
+                          "OWNER/PaperDigest/edit/main/config.toml\"", mail.html)
+            self.assertIn("in your repository (0 means no limit)", mail.html)
+        self.assertIn("Papers to pick: up to 1 paper with 7 points or more", weekly.attachments[0][1].decode())
+
     def test_week_without_ai(self):
         """AI 를 쓰지 않는 사람: 초록에서 뽑은 메일, 아침의 후보 메일, 나중에 붙여 넣은 답."""
         with mock.patch.dict(os.environ, GITHUB):
@@ -298,7 +318,8 @@ class CommandTest(English):
     def test_interests_and_check(self):
         code, text = self.cli("interests")
         self.assertEqual(code, 0)
-        for part in ("✔ Settings (config.toml): mail at 07:00", "✔ interests.md: 11 keyword lines", "✔ Search"):
+        for part in ("✔ Settings (config.toml): mail at 07:00", "daily mail on (up to 10 AI summaries)", "most papers in one mail: no limit",
+                     "✔ interests.md: 11 keyword lines", "✔ Search"):
             self.assertIn(part, text)
         busy = europepmc.SourceError("api.openalex.org returned HTTP 503", transient=True)
         with mock.patch.object(europepmc, "find", return_value=(sample_papers(), 3)), \

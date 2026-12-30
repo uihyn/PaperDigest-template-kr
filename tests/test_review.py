@@ -57,12 +57,12 @@ class ReviewTest(unittest.TestCase):
 
     def test_choose(self):
         sec = self.sections[0]
-        rule = PeriodConfig(min_papers=2, max_papers=5)
+        rule = PeriodConfig(min_picks=2, max_picks=5)
         self.assertEqual(review.choose(sec, {"MED:41500001": 9, "PPR:PPR1100001": 6}, rule, 7),
                          ["MED:41500001", "PPR:PPR1100001"])                   # 최소 2편까지 채움
         self.assertEqual(review.choose(sec, {"MED:41500001": 9, "PPR:PPR1100001": 3}, rule, 7),
                          ["MED:41500001"])                                     # 4점 아래로는 채우지 않음
-        self.assertEqual(review.choose(sec, {"MED:41500001": 8, "PPR:PPR1100001": 9}, PeriodConfig(min_papers=1, max_papers=1), 7),
+        self.assertEqual(review.choose(sec, {"MED:41500001": 8, "PPR:PPR1100001": 9}, PeriodConfig(min_picks=1, max_picks=1), 7),
                          ["PPR:PPR1100001"])
 
     def test_validate_flow(self):
