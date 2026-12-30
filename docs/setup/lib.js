@@ -104,6 +104,25 @@ PD.fillForm = function (form, { research = "", keywords = [], authors = [] }) {
   return out.join("\n").replace(/\n{4,}/g, "\n\n\n");
 };
 
+/* ---------------------------------------------------------------- 메일마다 한 통의 최대 논문 수 (config.toml 의 max_papers, paperdigest/config.py) */
+
+PD.SUGGESTED = { daily: 15, weekly: 5, monthly: 10, quarterly: 10 };     // 정하려는 사람에게 권하는 수 (config.py 의 SUGGESTED 와 같음). 처음에는 0, 제한이 없다
+
+/** 설정 파일의 max_papers 를 most({ daily: 15, … }) 로 바꾼 글. 숫자만 바꾸고 옆의 설명은 제자리에 둔다. 그 줄이 없는 예전 파일이면 null. */
+PD.setMost = function (text, most) {
+  const left = new Set(Object.keys(most));
+  let kind = "";
+  const lines = text.split("\n").map((line) => {
+    kind = /^\s*\[\s*(\w+)\s*\]/.exec(line)?.[1] || kind;
+    const m = left.has(kind) && /^(\s*max_papers\s*=\s*)("[^"]*"|[^\s#]+)(\s*)([^]*)$/.exec(line);
+    if (!m) return line;
+    left.delete(kind);
+    const [, before, old, gap, note] = m, now = String(most[kind]);
+    return before + now + (note ? " ".repeat(Math.max(1, old.length + gap.length - now.length)) + note : gap);
+  });
+  return left.size ? null : lines.join("\n");
+};
+
 /* ---------------------------------------------------------------- 비밀값 잠그기 (libsodium 의 sealed box) */
 
 const encode = (s) => new TextEncoder().encode(s), decode = (bytes) => new TextDecoder().decode(bytes);

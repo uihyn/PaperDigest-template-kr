@@ -27,7 +27,7 @@ const nap = (ms) => new Promise((done) => { setTimeout(done, ms); float?.setTime
 
 /* ---------------------------------------------------------------- 답. 새로 고쳐도 이어지게 이 탭에만 적어 둔다 (열쇠와 비밀번호는 빼고) */
 
-let a = { step: "start", research: "", keywords: [], authors: [], file: "", counts: null, chat: "", to: "", login: "", repo: null, byHand: false, from: "", alarm: "", ai: "", far: 0 };
+let a = { step: "start", research: "", keywords: [], authors: [], file: "", counts: null, chat: "", to: "", login: "", repo: null, byHand: false, from: "", papers: "", most: null, alarm: "", ai: "", far: 0 };
 const secret = { key: "", app: "", alarm: "" };
 const keep = () => { try { sessionStorage.setItem("paperdigest-setup", JSON.stringify(a)); } catch { /* 저장이 막힌 브라우저 */ } };
 try { a = { ...a, ...JSON.parse(sessionStorage.getItem("paperdigest-setup") || "{}") }; } catch { /* 처음부터 */ }
@@ -175,12 +175,12 @@ const seen = new Map();                                          // 낱말 → �
 const amount = ({ keywords: k, authors: n }) => say(`키워드 ${k}줄, 연구자 ${n}명`, `${k} line${k === 1 ? "" : "s"} of keywords, ${n} researcher${n === 1 ? "" : "s"}`);
 const words = () => (a.counts ? amount(a.counts) : [...a.keywords, ...a.authors].join(", "));
 let part;                                                        // 지금 설정하는 곳 (map.js 의 번호). 시작 화면에서는 없다
-const chosen = (x) => Boolean(x) && x !== "no";                   // 고르는 일(a.alarm, a.ai): "" 아직 묻지 않음, "no" 하지 않음, 나머지는 한 것
+const chosen = (x) => Boolean(x) && x !== "no";                   // 고르는 일(a.papers, a.alarm, a.ai): "" 아직 묻지 않음, "no" 하지 않음, 나머지는 한 것
 /** 그림의 표시만 옮긴다. 메일함은 첫 메일이 나가야, 알람과 AI 는 달아야 끝난 곳이다. */
 const paintMap = () => PD.map.show(part, (n) => n !== part && n < a.far && (n !== 3 || job.state === "sent" || Boolean(a.came)) && (n !== 4 || chosen(a.alarm)) && (n !== 5 || chosen(a.ai)),
                                    [words(), a.repo?.full, a.from, a.to, say("매일 아침 6시 45분 무렵", "Every morning around 6:45"), AIS[a.ai]?.[0]]);
 /** 고르는 일 가운데 아직 묻지 않은 것. 다 물었으면 끝. */
-const rest = () => (a.only || (a.alarm && a.ai) ? "done" : a.alarm ? "ai" : "alarm");
+const rest = () => (!a.only && ["papers", "alarm", "ai"].find((what) => !a[what])) || "done";
 
 /** 받게 될 메일의 예시. 첫 화면에서 눌러야 보인다. */
 function showMail() {
@@ -229,7 +229,7 @@ const enter = (e) => { if (e.key === "Enter" && !e.isComposing && !(e.target.tag
 /** 옆 창에서 하는 일: 창 열기(또는 보낼 글 복사) → 옆 창에서 차례로 → 했어요.
     text 는 창을 열면서 복사해 둘 글, url 이 없으면 이미 열어 둔 창에서 이어서 하는 일. */
 function doing({ items, scene, url, open, text, paste, done = say("했어요", "Done"), then, extra = [], fill = a, here, ...s }) {
-  const list = todo(items || PD.scenes()[scene].todo, { here, paste, ...(!url && { before: say("복사한 뒤 할 일", "After copying") }) }), again = link(!text ? say("창 다시 열기", "Open the window again") : url ? say("다시 복사하고 열기", "Copy and open again") : say("다시 복사하기", "Copy it again"), () => launch());
+  const list = todo(items || PD.scenes(fill)[scene].todo, { here, paste, ...(!url && { before: say("복사한 뒤 할 일", "After copying") }) }), again = link(!text ? say("창 다시 열기", "Open the window again") : url ? say("다시 복사하고 열기", "Copy and open again") : say("다시 복사하기", "Copy it again"), () => launch());
   const launch = () => {
     tell("");
     if (text) copy(text());
@@ -424,7 +424,7 @@ const screens = {
       if ($("main").textContent !== label) $("main").textContent = label;
     };
     const names = chips(a.authors, { placeholder: "Richard Youle", label: say("연구자", "Researchers"), clean: PD.cleanTerm, changed });
-    return { part: 0, title: say("챙겨 보는 연구자가 있나요?", "Any researchers you follow?"), note: say("영어 이름을 적으면, 그분의 새 논문을 맨 앞에 보여 줘요.", "Their new papers will come first in the mail."),
+    return { part: 0, title: say("챙겨 보는 연구자가 있나요?", "Any researchers you follow?"), note: say("영어 이름을 적으면, 그분의 새 논문이 점수를 더 받아 위로 올라와요.", "Their new papers score higher and move up in the mail."),
              body: [names.box], main: [NEXT, next], ready: changed };
   },
 
@@ -535,6 +535,60 @@ const screens = {
         : job.zero ? say("지난 7일에 맞는 논문이 없어 시험 메일을 보냈어요.", "No papers matched in the last 7 days, so a test mail was sent.") : say(`${a.to} 로 보냈어요.`, `It was sent to ${a.to}.`) };
   },
 
+/* ---------------------------------------------------------------- 화면: 고르는 일. 한 통의 최대 논문 수 (config.toml 의 max_papers) */
+
+  papers: () => ({
+    part: 3, title: say("메일에 논문을 몇\u00a0편까지 실을까요?", "How many papers may one mail hold?"), note: say("점수가 높은 논문부터 실려요.", "The papers with the highest scores come first."),
+    body: [h("div", { className: "choices", id: "limits" },
+      choice(say("모두 받을래요", "Send me all of them"), say("찾은 논문이 빠짐없이 와요", "No paper is left out"), async () => {
+        const none = Object.fromEntries(MAILS.map(([id]) => [id, 0])), byHand = () => { a.most = none; keep(); go("papers-1"); };
+        if (!chosen(a.papers)) { if (able()) saveMost(none).catch(() => {}); }                      // 처음 설치한 파일에는 바꿀 것이 없다
+        else if (!able()) { byHand(); return; }                    // 앞에서 손으로 정한 것은 손으로 되돌린다
+        else {                                                     // 앞에서 저장한 수를 푼다. 되었는지 보고 넘어간다
+          let trouble = "";
+          tell("wait", say("제한을 풀고 있어요", "Removing the limits")); $("limits").inert = true;
+          try { await saveMost(none); } catch (e) { trouble = e.code || "other"; }
+          if (a.step !== "papers") return;
+          if (["key", "scope"].includes(trouble)) { byHand(); return; }
+          if (trouble) { $("limits").inert = false; tell("bad", (TROUBLE[trouble] || TROUBLE.busy)[0], say(" 한 번 더 눌러 주세요.", " Please press it once more.")); return; }
+        }
+        a.papers = "no"; keep(); go(rest());
+      }),
+      choice(say("최대 편수를 정할래요", "Set a maximum"), say("추천하는 수가 있어요. 약 1분", "We suggest numbers. About 1 minute"), () => go("papers-0"))), notice()],
+  }),
+
+  "papers-0"() {
+    if (!limited()) { a.most = { ...PD.SUGGESTED }; keep(); }
+    const rows = h("ul", { className: "most" }, MAILS.map(mostRow)), SAVE = say("이대로 저장하기", "Save these numbers");
+    const save = async () => {
+      if (!able() && (limited() || chosen(a.papers))) { go("papers-1"); return; }
+      if (!able()) { a.papers = "no"; keep(); go(rest()); return; }                               // 모두 체크를 뺐다: 처음 그대로라 고칠 것이 없다
+      tell("wait", say("저장하고 있어요", "Saving")); rows.inert = true; main(SAVE, save, { off: true });
+      let there = false, trouble = "";
+      try { there = await saveMost(a.most); } catch (e) { trouble = e.code || "other"; }
+      if (a.step !== "papers-0") return;                           // 기다리는 동안 다른 화면으로 갔다
+      if (trouble) {
+        rows.inert = false; tell("bad", (TROUBLE[trouble] || TROUBLE.busy)[0]);
+        if (["key", "scope"].includes(trouble)) main(say("직접 바꾸기", "Change them by hand"), () => go("papers-1")); else main(say("다시 저장하기", "Save again"), save);
+        return;
+      }
+      a.papers = there && limited() ? "set" : "no"; keep();
+      $("screen").querySelector(".body").classList.add("ok");
+      if (there) tell("good", say("저장했어요. ", "Saved. "), mostText()); else tell("warn", say("이 저장소의 설정 파일에는 이 설정이 없어요. 지금처럼 논문이 모두 와요.", "The settings file of this repository does not have this setting. You keep getting all papers."));
+      main(NEXT, () => go(rest())); $("main").focus();
+    };
+    return { part: 3, title: say("메일마다 최대 몇\u00a0편씩 받을까요?", "At most how many papers in each mail?"), note: say("추천하는 수예요. 원하는 대로 바꾸세요.", "Our suggestions. Change them as you like."),
+             body: [rows, notice(), small(say("체크를 빼면 그 메일은 제한 없이 와요.", "Untick a mail to get all of its papers."))], main: [able() ? SAVE : NEXT, save] };
+  },
+
+  "papers-1": () => doing({
+    part: 3, title: say("설정 파일의 숫자를 바꿔요", "Change the numbers in the settings file"), note: Object.values(a.most).includes(0) && say("0 은 제한 없음이에요.", "0 means no limit."), scene: "most",
+    url: page("/edit/main/config.toml"), open: say("GitHub 창 열기", "Open GitHub"), done: say("저장했어요", "I saved it"),
+    then: () => { closeSide(); a.papers = limited() ? "set" : "no"; keep(); go(rest()); },
+    extra: [more(say("max_papers 가 안 보여요", "I do not see max_papers"), say("이 설정이 생기기 전에 만든 저장소예요. 그대로 두면 논문이 모두 와요. ", "Your repository was made before this setting existed. Leave the file as it is and you get all papers. "),
+      link(say("그냥 넘어가기", "Skip this"), () => { a.papers = "no"; keep(); go(rest()); })), asked()],
+  }),
+
 /* ---------------------------------------------------------------- 화면: 고르는 일. 아침 알람 (tools/morning-alarm.gs) */
 
   alarm: () => ({
@@ -597,19 +651,53 @@ const screens = {
   done() {
     const onTime = a.alarm === "set", repo = a.repo?.full, key = (label) => away(label, TOKENS);
     const left = [!onTime && choice(say("7시에 꼭 맞춰 받기", "Get it at 7 sharp"), say("약 5분. 달지 않으면 몇 시간 늦는 날이 많아요", "About 5 minutes. Without it, the mail is often a few hours late"), () => go("alarm-0")),
-      !a.only && !chosen(a.ai) && choice(say("AI 요약 받기", "Get AI summaries"), say("약 10분", "About 10 minutes"), () => go("ai"))].filter(Boolean);
+      !a.only && !chosen(a.ai) && choice(say("AI 요약 받기", "Get AI summaries"), say("약 10분", "About 10 minutes"), () => go("ai")),
+      !a.only && !chosen(a.papers) && choice(say("최대 논문 수 정하기", "Set a paper limit"), say("약 1분", "About 1 minute"), () => go("papers-0"))].filter(Boolean);
     return {
-      part: 6, title: say("다 됐어요!", "All done!"), note: onTime ? say("새 논문이 있는 날 아침 7시에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes at 7 in the morning. You can close all the windows now.")
-        : say("새 논문이 있는 날 아침에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes in the morning. You can close all the windows now."),
+      part: 6, title: say("다 됐어요!", "All done!"), note: onTime ? say("새 논문이 있는 날 아침 7시에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes at 7 in the morning. You can close all windows.")
+        : say("새 논문이 있는 날 아침에 메일이 와요. 열어 둔 창은 모두 닫아도 돼요.", "On days with new papers, the mail comes in the morning. You can close all windows."),
       body: [left.length > 0 && small(say("더 하고 싶으면", "If you want more")), left.length > 0 && h("div", { className: "choices" }, left),
         a.zone === "kept" && small(say("", "The mail follows New York time. "), away(say("", "Change the time zone"), page(`/edit/main/.github/workflows/${FLOW}`))),
-        repo && away(say("관심사 고치기", "Change my interests"), page(`/edit/main/${FILE}`)), repo && away(say("사용법 보기", "Read the guide"), page(`/blob/main/${GUIDE}`)),
-        repo && away(say("잠시 멈추거나 그만두기", "Pause or stop"), page(`/blob/main/${GUIDE}`) + say("#멈추기와-그만두기", "#pause-or-stop")),
-        a.keyed && key(say("쓴 열쇠 지금 지우기 (두면 하루 뒤 사라져요)", "Delete the setup key now (it expires in a day anyway)"))].filter(Boolean),
+        h("div", { className: "links" }, repo && away(say("관심사 고치기", "Change my interests"), page(`/edit/main/${FILE}`)), chosen(a.papers) && link(say("최대 논문 수 바꾸기", "Change the maximum number of papers"), () => go("papers-0")),
+          repo && away(say("사용법 보기", "Read the guide"), page(`/blob/main/${GUIDE}`)),
+          repo && away(say("잠시 멈추거나 그만두기", "Pause or stop"), page(`/blob/main/${GUIDE}`) + say("#멈추기와-그만두기", "#pause-or-stop")),
+          a.keyed && key(say("쓴 열쇠 지금 지우기 (두면 하루 뒤 사라져요)", "Delete the setup key (it expires in a day)")))].filter(Boolean),
       main: float ? [say("안내 닫기", "Close the guide"), () => float.close()] : [""],
     };
   },
 };
+
+/* ---------------------------------------------------------------- 최대 논문 수 고르기 (a.most: 메일마다 1~100, 0 은 제한 없음) */
+
+/** 메일마다: [config.toml 의 칸, 이름, 이름 아래에 적을 것] */
+const MAILS = [["daily", say("일일", "Daily"), say("매일 아침 · ", "")], ["weekly", say("주간", "Weekly"), say("월요일 · ", "")], ["monthly", say("월간", "Monthly"), say("매달 1일 · ", "")], ["quarterly", say("분기", "Quarterly"), say("석 달마다 · ", "")]];
+const limited = () => Boolean(a.most) && Object.values(a.most).some(Boolean);
+const able = () => Boolean(secret.key) && !a.byHand;              // 열쇠로 대신 저장할 수 있는지. 새로 고쳐 열쇠가 사라졌으면 직접 바꾼다
+const mostText = () => {
+  const set = MAILS.filter(([id]) => a.most[id]), list = set.map(([id, name]) => say(`${name} ${a.most[id]}편`, `${name.toLowerCase()} ${a.most[id]}`)).join(", ");
+  return !set.length ? say("다음 메일부터 논문이 모두 와요.", "From the next mail on, all papers come.") : say(`다음 메일부터 ${list}까지 실려요.`, `From the next mail on, at most: ${list}.`);
+};
+
+/** 한 줄: 체크, 이름, 숫자(− 와 + 로도, 직접 적어서도). 체크를 빼면 숫자 자리에 '제한 없음'이 놓이고 다른 것은 움직이지 않는다. */
+function mostRow([id, name, when]) {
+  const good = PD.SUGGESTED[id], fit = (n) => Math.min(100, Math.max(1, n)), set = (n) => { a.most[id] = n; keep(); }, read = () => fit(box.value ? Number(box.value) : good);
+  const step = (by) => { set(fit(read() + by)); box.value = a.most[id]; };
+  const box = h("input", { type: "text", inputMode: "numeric", maxLength: 3, value: String(a.most[id] || good), autocomplete: "off", ariaLabel: say(`${name} 메일의 최대 논문 수`, `Most papers in the ${name.toLowerCase()} mail`),
+    oninput: () => { box.value = box.value.replace(/\D/g, ""); set(read()); }, onblur: () => { box.value = read(); },
+    onkeydown: (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); step(e.key === "ArrowUp" ? 1 : -1); } else enter(e); } });
+  const tick = h("input", { type: "checkbox", checked: Boolean(a.most[id]), onchange: () => { row.classList.toggle("off", !tick.checked); set(tick.checked ? read() : 0); } });
+  const row = h("li", { className: a.most[id] ? "" : "off" }, h("label", {}, tick, h("span", {}, h("b", {}, name), h("small", {}, when, say(`추천 ${good}편`, `we suggest ${good}`)))),
+    h("div", { className: "count" }, h("button", { type: "button", ariaLabel: say(`${name} 줄이기`, `${name}: fewer`), onclick: () => step(-1) }, "−"), box, h("button", { type: "button", ariaLabel: say(`${name} 늘리기`, `${name}: more`), onclick: () => step(1) }, "+")),
+    h("em", {}, say("제한 없음", "No limit")));
+  return row;
+}
+
+/** 저장소의 설정 파일에 적는다. 이미 그대로면 아무것도 하지 않는다. → 적을 자리가 있었는지 */
+const saveMost = (most) => PD.patiently(async () => {
+  const call = PD.github(secret.key), repo = a.repo.full, old = await PD.readFile(call, repo, "config.toml"), text = old && PD.setMost(old.text, most);
+  if (text && text !== old.text) await PD.writeFile(call, repo, "config.toml", text, old.sha, say("최대 논문 수 정하기 (설치 페이지)", "Set the most papers per mail (setup page)"));
+  return Boolean(text);
+}, 3, nap, ["offline", "busy", "other"]);                          // other: 그사이 다른 커밋이 끼어들었으면 새로 읽어 다시
 
 /* ---------------------------------------------------------------- 알람이 울리는지 듣기 */
 

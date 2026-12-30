@@ -12,7 +12,7 @@ const editor = (file, lines, todo) => ({
   todo: [...todo, say("{!Commit changes...}, 뜬 창에서 한 번 더", "{!Commit changes...}, and once more in the box")],
   pictures: [
     [1, `github.com/…/${file}`, `<div class="end top"><span class="go">Commit changes...</span></div><div class="lines hit">${lines.map((s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")).join("\n")}</div>`],
-    [3, `github.com/…/${file}`, '<div class="end top"><span class="go hit">Commit changes...</span></div><div class="dialog"><h4>Commit changes</h4><div class="end"><span class="go hit">Commit changes</span></div></div>'],
+    [todo.length + 1, `github.com/…/${file}`, '<div class="end top"><span class="go hit">Commit changes...</span></div><div class="dialog"><h4>Commit changes</h4><div class="end"><span class="go hit">Commit changes</span></div></div>'],
   ],
 });
 
@@ -29,7 +29,15 @@ const keyPage = (allowed) => ({
   ],
 });
 
-PD.scenes = () => ({
+/** 설정 파일의 최대 논문 수를 직접 바꾸는 화면. most 는 메일마다 고른 수. */
+const limits = (most) => {
+  const numbers = Object.values(most).map((n) => `{${n}}`).join(" ");
+  return editor("config.toml", Object.entries(most).flatMap(([kind, n]) => [`[${kind}]`, `max_papers = ${n}`]),
+                [say(`{max_papers} 네 곳에 위에서부터 ${numbers} 적기`, `In the four {max_papers} lines, from the top, type ${numbers}`)]);
+};
+
+/** fill 은 할 일과 그림에 채울 답. */
+PD.scenes = (fill = {}) => ({
   repo: {
     todo: [say("맨 아래로 내려 {!Create repository}", "Scroll down and press {!Create repository}")],
     pictures: [[1, "github.com/new", `<h4>Create a new repository</h4><p class="label">Repository name</p><div class="box">PaperDigest</div>
@@ -67,6 +75,7 @@ PD.scenes = () => ({
                [say("안의 글을 누르고 모두 지우기 {Ctrl+A} {Delete}", "Click the text and delete all of it {Ctrl+A} {Delete}"), say("붙여 넣기 {Ctrl+V}", "Paste {Ctrl+V}")]),
   zone: editor("paper-digest.yml", ["on:", "  schedule:", "    - cron: '47 4,6,8,10,13,15,18,21 * * *'", "      timezone: 'America/New_York'"],
                [say("", "Find {America/New_York} near the top"), say("", "Replace it with yours {Ctrl+V}, keep the quotes")]),
+  most: limits(fill.most || PD.SUGGESTED),
   secret: {
     todo: [say("{Name} 칸에 {Ctrl+V}", "{Ctrl+V} into {Name}"), say("{paste} 누르고, {Secret} 칸에 {Ctrl+V}", "Press {paste}, then {Ctrl+V} into {Secret}"), say("{!Add secret} 누르기", "Press {!Add secret}")],
     pictures: [[1, "github.com/…/settings/secrets/actions/new", `<h4>Actions secrets / New secret</h4><p class="label">Name</p><div class="box hit" data-fill="name"></div>
@@ -83,7 +92,7 @@ PD.pictures = function (name, fill = {}) {
   const box = document.createElement("details");
   box.className = "pictures";
   box.innerHTML = `<summary>${say("누를 곳을 그림으로 보기", "Show me where to press")}</summary><p>${say("예시 그림이에요. 실제 화면과 조금 다를 수 있어요.", "Example drawings. The real pages may look a little different.")}</p>`
-    + PD.scenes()[name].pictures.map(([n, url, html]) => `<figure class="win"><header><i>${n}</i><span>${url}</span></header><div class="page">${html}</div></figure>`).join("");
+    + PD.scenes(fill)[name].pictures.map(([n, url, html]) => `<figure class="win"><header><i>${n}</i><span>${url}</span></header><div class="page">${html}</div></figure>`).join("");
   for (const el of box.querySelectorAll("[data-fill]")) el.textContent = fill[el.dataset.fill] || "";
   return box;
 };

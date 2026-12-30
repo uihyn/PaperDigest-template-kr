@@ -47,7 +47,7 @@ PD.map = {
 
   mini: () => made("ol", "mini", PARTS.map(([name, , , short], n) => `<li data-part="${n}">${icon(name)}<b>${short}</b></li>`).join("")),
 
-  /** 첫 화면에 적는 걸리는 시간: 꼭 하는 네 곳을 더한 것(5분 단위로)과, 고르는 것 하나씩. */
+  /** 첫 화면에 적는 걸리는 시간: 꼭 하는 네 곳을 더한 것(5분 단위로)과, 고르는 것 하나씩. 메일함에서 고르는 최대 논문 수(약 1분)는 기본 설치에 넣어 센다. */
   times: [[say("기본 설치", "Basic setup"), about(Math.ceil(PARTS.slice(0, 4).reduce((sum, p) => sum + p[4], 0) / 5) * 5)],
           [say("7시에 꼭 맞춰 받기 (선택)", "At 7 sharp (optional)"), `+ ${about(PARTS[4][4])}`], [say("AI 요약 (선택)", "AI summaries (optional)"), `+ ${about(PARTS[5][4])}`]],
 
