@@ -1,8 +1,8 @@
 /**
- * 논문 메일 · 아침 알람 (선택)
+ * 논문 메일 · 알람 (선택)
  *
  * GitHub 의 예약 실행은 몇 시간씩 늦는 날이 많습니다. 이 글을 Google Apps Script 에 넣고 한 번 실행하면,
- * 매일 아침 6시 45분 무렵(앞뒤 15분 안) 프로그램을 깨워 메일이 7시에 옵니다.
+ * 날마다 받는 시각 15분 전 무렵(앞뒤 15분 안) 프로그램을 깨워 메일이 제시간에 옵니다.
  * 하는 일은 '깨우기'뿐입니다. 메일이나 파일은 보지 않습니다.
  *
  * 설치 페이지에서 복사했으면 아래 칸이 채워져 있습니다. 직접 넣을 때는 README.md 7단계를 봅니다.
@@ -15,7 +15,7 @@ const TIMEZONE = 'Asia/Seoul';            // config.toml 의 timezone 과 같게
 const MORNING_HOUR = 6;                   // 보내는 시각(config.toml 의 send_time) 15분 전.
 const MORNING_MINUTE = 45;                //   07:00 이면 6시 45분. 바꾼 뒤에는 ▷ 실행을 다시 누름
 
-/** ▷ 실행을 누르면: 매일 아침 알람을 맞추고, 되는지 지금 한 번 깨워 봅니다. (새 프로젝트에 처음 있는 함수와 같은 이름이라 고르지 않아도 됩니다) */
+/** ▷ 실행을 누르면: 날마다 울릴 알람을 맞추고, 되는지 지금 한 번 깨워 봅니다. (새 프로젝트에 처음 있는 함수와 같은 이름이라 고르지 않아도 됩니다) */
 function myFunction() {
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('morning').timeBased().atHour(MORNING_HOUR).nearMinute(MORNING_MINUTE)
