@@ -9,9 +9,9 @@ from dataclasses import dataclass, field
 
 from typing import TYPE_CHECKING, Callable, Iterable
 
-from . import affiliation, impact, lang
+from . import affiliation, impact, lang, privacy
 from .abstract import abstract_view
-from .config import SUGGESTED, Config
+from .config import Config
 from .interests import Profile, interests_file
 from .lang import many, say
 from .lookup import LIMIT as LOOKUP_LIMIT
@@ -21,7 +21,8 @@ from .match import Matcher, points, score_text
 from .models import Paper
 from .periods import Period, daily_mail, show_date
 from .review import related_floor
-from .store import MAIN_BRANCH, repo_url
+from .store import repo_url
+from .version import CONTACT, VERSION
 
 if TYPE_CHECKING:
     from .ask import Ask
@@ -136,17 +137,46 @@ def left_out(cut: list[Paper], most: int, theme: str, must: int = 0) -> str:
                + (f" (including {' and '.join(among)})" if among else "") + ".")
 
 
-def count_note(kind: str, most: int) -> str:
-    """꼬리말에 적을 최대 논문 수와 그것을 정하는 곳 (저장소 주소를 알면 바로 고치는 링크). kind 는 config.toml 의 칸 이름."""
-    file, good = "config.toml", SUGGESTED[kind]
-    if url := repo_url():
-        file = f'<a href="{esc(url)}/edit/{MAIN_BRANCH}/config.toml" style="color:#2563eb;text-decoration:none;">{file} ↗</a>'
-    where = say(f"저장소의 {file} 에서 [{kind}] 의 max_papers", f"edit max_papers under [{kind}] in {file} in your repository")
-    if most:
-        return say(f"<br><b>논문 수</b> · 점수가 높은 순으로 최대 {most}편. 바꾸려면 {where} 를 고치세요 (0 은 제한 없음)",
-                   f"<br><b>Number of papers</b> · at most {most}, highest score first. To change it, {where} (0 means no limit)")
-    return say(f"<br><b>논문 수</b> · 제한 없음, 점수가 높은 순. 최대 편수를 정하려면 {where} 를 고치세요 ({good}편 추천)",
-               f"<br><b>Number of papers</b> · no limit, highest score first. To set a maximum, {where} (we suggest {good})")
+def count_note(most: int) -> str:
+    """꼬리말에 적을 최대 논문 수 (0 은 제한 없음)."""
+    return say(f"<br><b>논문 수</b> · 점수가 높은 순, {f'최대 {most}편' if most else '제한 없음'}",
+               f"<br><b>Number of papers</b> · highest score first, {f'at most {most}' if most else 'no limit'}")
+
+
+def settings_url() -> str:
+    """설정을 다시 고르는 곳: 설치 페이지의 '설정 바꾸기' (docs/setup/app.js). 뒤에 붙인 저장소의 지금 설정이 채워져 나온다.
+    GitHub 에서 돌 때가 아니면 ""."""
+    repo = repo_url().removeprefix("https://github.com/")
+    return f"{privacy.setup_page()}#settings/{repo}" if repo.count("/") == 1 else ""
+
+
+def settings_note() -> str:
+    """모든 메일의 맨 아래에 두는 '설정 바꾸기' 버튼. 열 수 없으면 고칠 파일을 알린다."""
+    if url := settings_url():
+        return (f'<div style="margin-top:14px;"><a href="{esc(url)}" style="display:inline-block;margin-right:8px;padding:6px 16px;'
+                'background:#ffffff;border:1px solid #d1d5db;border-radius:999px;font-size:13.5px;font-weight:700;color:#2563eb;'
+                f'text-decoration:none;">{say("설정 바꾸기", "Change settings")}</a>'
+                + say("관심사 · 받는 시각 · 논문 수 · 받는 주소", "Interests · time · number of papers · address") + "</div>")
+    return say(f"<br><b>설정 바꾸기</b> · 저장소의 {interests_file()} (관심사), config.toml (받는 시각과 논문 수)",
+               f"<br><b>Change settings</b> · {interests_file()} (interests) and config.toml (time and number of papers) in your repository")
+
+
+def sent_by() -> str:
+    return say("PaperDigest 가 내 GitHub 에서 내 Gmail 로 자동으로 보낸 메일입니다.",
+               "PaperDigest sent this mail automatically, from your GitHub through your Gmail.")
+
+
+def made_by(contact: str = CONTACT) -> str:
+    """버전(마지막으로 고친 날)과 제작자 연락처 한 줄. 모든 메일의 맨 끝에 있다."""
+    return say(f"버전 {VERSION.replace('-', '.')} · 제작자 연락처 {contact}", f"Version {VERSION} · Contact: {contact}")
+
+
+def ending() -> str:
+    """글자만 있는 판의 맨 끝: '설정 바꾸기'(열 수 있을 때만), 내 정보를 누가 볼 수 있는지, 버전."""
+    url, (text, label, why) = settings_url(), privacy.note()
+    change = say(f"설정 바꾸기 (관심사, 받는 시각, 논문 수, 받는 주소): {url}\n",
+                 f"Change settings (interests, time, number of papers, address): {url}\n") if url else ""
+    return f"\n\n{change}{sent_by()} {text}\n{label}: {why}\nPaperDigest · {made_by()}"
 
 
 def shown_authors(p: Paper, hits: list[bool]) -> list[int]:
@@ -300,9 +330,8 @@ def page(subject: str, kicker: str, heading: str, sub: str, rows: list[str], foo
     theme_pill = (f' <span style="display:inline-block;margin-left:4px;padding:2px 10px;border-radius:999px;'
                   f'background:#ede9fe;color:#5b21b6;font-size:12px;font-weight:700;">{_theme_label(theme)}</span>'
                   if theme else "")
-    sender = say(f"PaperDigest 가 자동으로 보낸 메일입니다. 키워드·주장·저자는 저장소의 {interests_file()} 에서 바꿉니다.",
-                 "PaperDigest sent this mail automatically. Change your keywords, claims and authors in "
-                 f"{interests_file()} in your repository.")
+    text, label, why = privacy.note()
+    contact = f'<a href="mailto:{CONTACT}?subject=PaperDigest" style="color:#6b7280;">{CONTACT}</a>'
     return f"""<!DOCTYPE html>
 <html lang="{lang.current()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light"><title>{esc(subject)}</title></head>
@@ -317,8 +346,9 @@ def page(subject: str, kicker: str, heading: str, sub: str, rows: list[str], foo
 <div style="font-size:14.5px;color:#4b5563;margin-top:8px;line-height:1.6;">{sub}</div>
 </td></tr>
 {''.join(rows)}
-<tr><td style="padding:8px 4px 0;font-size:12px;line-height:1.8;color:#6b7280;">{footer}
-<div style="margin-top:6px;color:#9ca3af;">{sender}</div>
+<tr><td style="padding:8px 4px 0;font-size:12px;line-height:1.8;color:#6b7280;">{footer}{settings_note()}
+<div style="margin-top:12px;">{sent_by()} {esc(text)} <a href="{esc(why)}" style="color:#2563eb;">{label}</a></div>
+<div style="margin-top:4px;">{made_by(contact)}</div>
 </td></tr>
 </table></td></tr></table></body></html>"""
 
@@ -490,9 +520,10 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     rows: list[str] = []
     if test:
         rows.append(notice(say(f"<b>시험 메일입니다.</b> 지난 {cfg.first_run_days}일 동안 들어온 논문으로 만들었고, 실행 기록에는 "
-                               "남지 않습니다. 이렇게 매일 아침 새 논문이 옵니다.",
+                               f"남지 않습니다. 새 논문이 있는 날에는 {cfg.send_time.strftime('%H:%M')} 에 이렇게 옵니다.",
                                f"<b>This is a test mail.</b> It was made from the papers of the last {cfg.first_run_days} days "
-                               "and leaves no trace in the records. New papers will arrive like this every day."), "yellow"))
+                               "and leaves no trace in the records. On days with new papers, a mail like this arrives at "
+                               f"{cfg.send_time.strftime('%H:%M')}."), "yellow"))
     if late:
         rows.append(notice(esc(late), "yellow"))
     if again:
@@ -552,11 +583,12 @@ def daily(papers: list[Paper], profile: Profile, cfg: Config, day: dt.date, next
     if reviews:
         footer += say(f"<br><b>평가·요약</b> · {esc(who)} · 10점 만점, {cfg.must_read_score}점 이상이 꼭 볼 논문",
                       f"<br><b>Scores and summaries</b> · {esc(who)} · out of 10, must-read from {cfg.must_read_score}")
-    footer += count_note("daily", cfg.daily_max_papers) + impact_note(shown, day)
+    footer += count_note(cfg.daily_max_papers) + impact_note(shown, day)
     pre = " / ".join(_headline(p, reviews.get(p.key)) for p in cards[:3])
     heading = say(f"새 논문 {n}편", many(n, "new paper") if n else "No new papers")
     html_out = page(subject, f"{show_date(day)} · {daily_mail()}", heading, sub, rows, footer, theme, pre)
-    return Mail(subject, html_out, _daily_text(subject, shown, theme, test, late, reviews, left) + _ask_text(ask), _attached(ask))
+    return Mail(subject, html_out, _daily_text(subject, shown, theme, test, late, reviews, left) + _ask_text(ask) + ending(),
+                _attached(ask))
 
 
 def _plain_text(html_text: str) -> str:
@@ -790,10 +822,10 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                      "AI 평가 전입니다.",
                      "<b>How they were picked</b> · interest score (out of 20: keywords 10, authors you follow 5, similarity to "
                      "your research summary 5). No AI has rated them yet.")
-    footer += count_note(period.kind, rule.max_papers) + impact_note(chosen + rest, period.send_date)
+    footer += count_note(rule.max_papers) + impact_note(chosen + rest, period.send_date)
     pre = " / ".join(p.title for p in chosen[:3])
     html_out = page(subject, kicker, heading, sub, rows, footer, theme, pre)
-    text = _periodic_text(subject, chosen, candidates, review_sec, left) + _ask_text(ask)
+    text = _periodic_text(subject, chosen, candidates, review_sec, left) + _ask_text(ask) + ending()
     return Mail(subject, html_out, text, _attached(ask))
 
 
@@ -994,7 +1026,7 @@ def reply(original_subject: str, out: "Outcome", cfg: Config, now: dt.datetime, 
     footer += impact_note([p for f in out.found for p in f.papers[:LOOKUP_SHOW]], now.date())
     pre = " / ".join(p.title for f in out.found for p in f.papers[:2]) or heading
     html_out = page(subject, kicker, heading, sub, rows, footer, "", pre)
-    return Mail(subject, html_out, _reply_text(subject, out))
+    return Mail(subject, html_out, _reply_text(subject, out) + ending())
 
 
 def _reply_text(subject: str, out: "Outcome") -> str:

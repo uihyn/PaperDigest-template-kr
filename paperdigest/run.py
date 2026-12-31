@@ -1,7 +1,8 @@
 """자동 실행. 실행할 때마다 '그때까지 안 한 일'만 한다. 같은 일을 두 번 하지 않는다.
 
   1. AI 가 올린 요약(작업 갈래나 main 의 review/)을 data 갈래로 옮긴다
-  2. 오늘 아직 안 모았으면 (보내는 시각 7시간 전부터) 새 논문을 모은다 (Europe PMC 가 잠시 안 되면 다음 실행에서 다시)
+     (그 앞에, 관심사의 주제 이름이 바뀌었으면 지난 논문과 점수를 새 이름으로 잇는다. themes.py)
+  2. 오늘 아직 안 모았으면 (보내는 시각 10시간 전부터) 새 논문을 모은다 (Europe PMC 가 잠시 안 되면 다음 실행에서 다시)
      모은 논문에 빠진 저자 소속과 학술지 IF 도 찾아 둔다 (details.py)
   3. AI 가 요약할 때 읽을 전문을 받아 둔다: 오늘 매일 메일의 논문, 받는 날이 다가온 정기 메일의 후보
      (모은 뒤에 PMC 에 올라온 전문도 찾도록 PMC 번호를 하루 한 번 다시 확인한다). 명령을 못 돌리는 AI 에게 줄 부탁 글도 새로 쓴다 (ask.py)
@@ -23,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from . import ask, details, europepmc, impact, inbox, mailer, periods, render, review
+from . import ask, details, europepmc, impact, inbox, mailer, periods, render, review, themes
 from .config import Config
 from .interests import Interests, Profile
 from .lang import many, say
@@ -35,9 +36,9 @@ from .store import REQUEST_FILE, Store, normalize_title, open_data
 
 log = logging.getLogger("paperdigest")
 
-# 보내는 시각 7시간 전부터 모은다 (07:00 이면 0시부터). GitHub 예약 실행은 몇 시간씩 늦어, 저녁에 예약한 실행이 밤중에 오는 날이 많다.
+# 보내는 시각 10시간 전부터 모은다 (10:00 까지는 0시부터). GitHub 예약 실행은 몇 시간씩 늦어, 저녁에 예약한 실행이 밤중에 오는 날이 많다.
 # 그때 모아 두면 Actions 를 깨우지 못하는 AI(ChatGPT 예약 작업 등)도 아침 메일 전에 요약할 수 있다. 그 뒤에 색인된 논문은 다음 날 모은다
-COLLECT_LEAD = dt.timedelta(hours=7)
+COLLECT_LEAD = dt.timedelta(hours=10)
 MAX_WAIT = dt.timedelta(minutes=35)        # 보내는 시각까지 이만큼 안이면 기다렸다 보낸다 (30분 전에 시작한 ChatGPT 예약 작업이 답을 저장하면 도는 실행까지)
 DAILY_CATCHUP_DAYS = 7                     # 매일 메일을 며칠 놓쳤으면 그 논문까지 모아 보낸다
 DAILY_HELPER_DAYS = 14                     # 이 안에 일일 요약이 제때 온 적이 있으면, 오늘 빠진 까닭을 메일에 한 줄 적는다
@@ -49,6 +50,11 @@ FULLTEXT_MARGIN = 3 * 60                   # 보내는 시각 앞에서는 이�
 DETAILS_BUDGET = 3 * 60                    # 한 번 실행에서 저자 소속·학술지 IF 찾기에 쓸 최대 초
 DETAILS_BUDGET_LATE = 60                   # 메일 보낼 시각이 코앞이거나 지났으면 이만큼만
 PMCID_DAYS = 100                           # 모은 지 이만큼 안 된 논문은 PMC 번호가 생겼는지 다시 본다 (분기 메일까지)
+
+
+def collect_from(send_at: dt.datetime) -> dt.datetime:
+    """오늘 논문을 모으기 시작하는 시각."""
+    return max(send_at - COLLECT_LEAD, send_at.replace(hour=0, minute=0))
 
 
 def now_local(cfg: Config) -> dt.datetime:
@@ -229,35 +235,37 @@ def ask_file(ctx: Context, profile: Profile, mails: list[periods.Period]) -> ask
         return None
 
 
-def send_daily(ctx: Context) -> None:
+def send_daily(ctx: Context, day: dt.date | None = None) -> None:
+    """매일 메일. day 는 어느 날의 메일인지 (없으면 오늘)."""
     if not ctx.cfg.daily_enabled:
         return
-    late = late_note(ctx)
+    day = day or ctx.today
+    late = late_note(ctx) if day == ctx.today else ""
     for profile in ctx.interests.profiles:
         if "daily" not in profile.mails:
             continue
         theme = f" · {profile.name}" if profile.name else ""
         last = ctx.store.state["daily"].get(profile.name, "")
-        if last >= ctx.today.isoformat():
+        if last >= day.isoformat():
             continue
-        start = ctx.today - dt.timedelta(days=DAILY_CATCHUP_DAYS)
+        start = day - dt.timedelta(days=DAILY_CATCHUP_DAYS)
         if last:
             start = max(start, dt.date.fromisoformat(last) + dt.timedelta(days=1))
-        papers = [p for p in ctx.store.papers(start, ctx.today) if profile.name in p.themes]
+        papers = [p for p in ctx.store.papers(start, day) if profile.name in p.themes]
         reviews = review.daily_results(ctx.store, ctx.cfg, profile, papers)
         if papers or ctx.cfg.daily_send_when_empty:
             plain = bool(papers) and not reviews and ctx.cfg.daily_reviewed      # 받을 수 있는 요약 없이 나가는 메일
             missing = review.helper(ctx.store, ctx.today, DAILY_HELPER_DAYS, ("daily",)) if plain else ""
             days = [periods.daily(dt.date.fromisoformat(d)) for d in sorted({p.day for p in papers})]
             ctx.journals.label(papers)
-            mail = render.daily(papers, profile, ctx.cfg, ctx.today, next_periodic_label(ctx), late=late, reviews=reviews,
+            mail = render.daily(papers, profile, ctx.cfg, day, next_periodic_label(ctx), late=late, reviews=reviews,
                                 missing=missing, ask=ask_file(ctx, profile, days) if plain else None)
             if not send_mail(ctx, mail):
                 continue
         else:
             ctx.note(say(f"매일 메일{theme}: 새 관심 논문이 없어 보내지 않음", f"Daily mail{theme}: no new matches, so nothing was sent"))
-        ctx.store.state["daily"][profile.name] = ctx.today.isoformat()
-        ctx.commit(say(f"매일 메일 {ctx.today}{theme}: {len(papers)}편", f"Daily mail {ctx.today}{theme}: {many(len(papers), 'paper')}")
+        ctx.store.state["daily"][profile.name] = day.isoformat()
+        ctx.commit(say(f"매일 메일 {day}{theme}: {len(papers)}편", f"Daily mail {day}{theme}: {many(len(papers), 'paper')}")
                    + (say(f" (AI 평가 {len(reviews)}편)", f" ({len(reviews)} rated by an AI)") if reviews else ""))
 
 
@@ -509,15 +517,18 @@ def take_reviews(ctx: Context) -> None:
 def tick(ctx: Context, force: bool = False) -> None:
     send_at = ctx.at(ctx.cfg.send_time)
     if ctx.store.batch(ctx.today.isoformat()) is None:
-        if force or ctx.now >= send_at - COLLECT_LEAD:
+        if force or ctx.now >= collect_from(send_at):
             try:
                 collect(ctx)
             except europepmc.SourceError as e:   # 검색 서버가 잠시 안 돼도 정기 메일 등 나머지 일은 한다
                 log.warning(say("모으기 실패: %s", "Collecting failed: %s"), e)
                 collect_failed(ctx, e, force)
         else:
-            ctx.note(say(f"모으기: 아직 이릅니다 ({(send_at - COLLECT_LEAD).strftime('%H:%M')}부터)",
-                         f"Collecting: too early (starts at {(send_at - COLLECT_LEAD).strftime('%H:%M')})"))
+            ctx.note(say(f"모으기: 아직 이릅니다 ({collect_from(send_at).strftime('%H:%M')}부터)",
+                         f"Collecting: too early (starts at {collect_from(send_at).strftime('%H:%M')})"))
+            eve = ctx.today - dt.timedelta(days=1)
+            if ctx.store.batch(eve.isoformat()) is not None:      # 저녁에 받는 사람: 예약 실행이 늦어 자정을 넘겼으면 어제 메일을 이제라도 보낸다
+                send_daily(ctx, eve)
     has_batch = ctx.store.batch(ctx.today.isoformat()) is not None
     if has_batch:
         early = send_at - ctx.clock() > dt.timedelta(seconds=DETAILS_BUDGET + FULLTEXT_MARGIN)
@@ -565,6 +576,9 @@ def run_once(repo: Path, cfg: Config, interests: Interests, secrets: Secrets, no
     """Actions 한 번 실행: data 갈래 열기 → AI 요약 옮기기 → tick → 기록 올리기. force 는 '지금 보내기'."""
     store = Store(open_data(repo, create=True), now.date())
     ctx = Context(repo=repo, cfg=cfg, interests=interests, store=store, secrets=secrets, now=now, **overrides)
+    if followed := themes.follow(store, interests, now):      # 관심사를 주제로 나누거나 이름을 바꿨으면 지난 기록부터 잇는다
+        ctx.note(followed)
+        ctx.commit(followed)
     take_reviews(ctx)
     if not secrets.ready:
         ctx.mail_off = True

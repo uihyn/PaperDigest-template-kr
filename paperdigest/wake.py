@@ -18,7 +18,7 @@ from typing import Callable
 
 from .config import WORKFLOW, Config
 from .lang import many, say
-from .run import COLLECT_LEAD
+from .run import collect_from
 from .store import Store, git, open_data
 
 log = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ class WakeError(RuntimeError):
 def window(cfg: Config, now: dt.datetime) -> tuple[dt.datetime, dt.datetime]:
     """오늘 논문을 모아 매일 메일에 요약을 실을 수 있는 시간: 모으기 시작하는 시각 ~ 보내는 시각."""
     send_at = dt.datetime.combine(now.date(), cfg.send_time, tzinfo=cfg.tz)
-    return send_at - COLLECT_LEAD, send_at
+    return collect_from(send_at), send_at
 
 
 def collecting(store: Store, cfg: Config, now: dt.datetime) -> bool:

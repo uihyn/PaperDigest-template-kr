@@ -246,8 +246,9 @@ def parse(text: str, workflow: Path | None = None) -> Config:
     if "imap_host" in inbox:
         cfg.imap_host = str(inbox["imap_host"])
 
-    if cfg.wait_until <= cfg.send_time:
-        raise ConfigError(say("review.wait_until 은 send_time 보다 늦어야 합니다.", "review.wait_until must be later than send_time."))
+    if cfg.wait_until <= cfg.send_time:      # 저녁에 받는 사람: send_time 만 고쳐도 되게, 받는 시각 네 시간 뒤까지 기다린다
+        until = cfg.send_time.hour + 4
+        cfg.wait_until = cfg.send_time.replace(hour=until) if until < 24 else dt.time(23, 59)
     return cfg
 
 

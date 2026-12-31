@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 
 from . import config as config_mod
-from . import (affiliation, details, europepmc, impact, inbox, interests as interests_mod, mailer, periods, review, run,
-               wake)
+from . import (affiliation, details, europepmc, impact, inbox, interests as interests_mod, mailer, periods, privacy,
+               review, run, wake)
 from .config import Config, ConfigError
 from .interests import MAIL_NAMES, Interests, InterestsError, interests_file
 from .lang import many, say
@@ -173,6 +173,10 @@ def cmd_check(repo: Path) -> int:
                  + (say(f" (받는 사람 {len(sec.to)}명)", f" ({many(len(sec.to), 'recipient')})") if sec.to else ""))
     for p in probs:
         lines.append(f"✘ {p}")
+    if in_actions() and (open_to_all := privacy.look()) is not None:
+        lines.append(say(f"⚠ 저장소: {privacy.warning()}", f"⚠ Repository: {privacy.warning()}") if open_to_all else
+                     say("✔ 저장소: 비공개 (로그인하지 않은 사람에게는 열리지 않음)",
+                         "✔ Repository: private (it does not open for anyone who is not signed in)"))
     now = run.now_local(cfg)
     reads_inbox = cfg.inbox_enabled and bool(inbox.allowed_senders(sec, os.environ.get("INBOX_ALLOW", "")))
     if sec.ready and not probs and not reads_inbox:      # 받은편지함을 열지 않으면 앱 비밀번호가 맞는지 여기서 본다
@@ -307,6 +311,8 @@ def cmd_workflow(repo: Path, action_name: str) -> int:
                   f"Problem in the settings: {e}\nRun 'Check' to see the details."))
         summary([say("## 실행 실패", "## Run failed"), "", say(f"- ✘ 설정 오류: {e}", f"- ✘ Problem in the settings: {e}")])
         return 1
+    if in_actions() and privacy.look():                  # 공개된 저장소면 메일 맨 아래에 적는 말도 바뀐다
+        warning(privacy.warning())
     now = run.now_local(cfg)
     sched = run.schedule_note(os.environ.get("SCHEDULE", ""), now, config_mod.cron_zone(repo))   # GitHub 예약 실행이 늦게 시작했는지 기록에 남김
     if sched:
