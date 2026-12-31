@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 378" width="480" height="378" role="img">
+  <title>정보가 오가는 길</title>
+  <desc>내 GitHub, 내 Gmail, 내 메일함은 모두 내 계정 안에 있습니다. 밖으로는 논문 검색 사이트에 찾을 낱말, 연구자 이름, 논문과 학술지 번호가 나가고 새 논문이 들어옵니다. 요약을 맡겼을 때만 내가 고른 AI 에 관심사와 논문이 나가고 점수와 요약이 들어옵니다. 제작자에게 나가는 것은 없고, 처음 한 번 프로그램 복사본이 들어옵니다.</desc>
+  <style>
+    text { font: 14px -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", "Noto Sans CJK KR", sans-serif; fill: #1f2328 }
+    .bold { font-weight: 600 }
+    .small { font-size: 12px }
+    .name { font-size: 13.5px; font-weight: 600 }
+    .soft { fill: #59636e }
+    .mine { fill: #0550ae }
+    .mid { text-anchor: middle }
+    .page { fill: #f6f8fa; stroke: #d0d7de }
+    .inside { fill: #ddf4ff; stroke: #54aeff; stroke-width: 1.5 }
+    .window { fill: #fff; stroke: #d0d7de }
+    .way { stroke: #59636e; stroke-width: 1.5 }
+    .maybe { stroke-dasharray: 5 4 }
+    .none { stroke: #afb8c1; stroke-width: 1.5 }
+    .arrow { fill: #59636e }
+    .no { fill: #fff; stroke: #cf222e; stroke-width: 1.5 }
+  </style>
+  <rect class="page" x=".5" y=".5" width="479" height="377" rx="10"/>
+
+  <!-- 내 계정 안 -->
+  <text x="14" y="24" class="bold small soft">내 계정 안</text>
+  <rect class="inside" x="12" y="34" width="172" height="292" rx="8"/>
+  <text x="98" y="54" class="mid small bold mine">나만 열 수 있습니다</text>
+  <rect class="window" x="22" y="64" width="152" height="60" rx="6"/>
+  <text x="98" y="89" class="mid bold">내 GitHub</text>
+  <text x="98" y="109" class="mid small soft">관심사, 찾은 논문, 점수</text>
+  <path class="way" d="M98 129 v19"/>
+  <path class="arrow" d="M93 147 h10 l-5 8 z"/>
+  <text x="110" y="146" class="small soft">논문 메일</text>
+  <rect class="window" x="22" y="160" width="152" height="60" rx="6"/>
+  <text x="98" y="185" class="mid bold">내 Gmail</text>
+  <text x="98" y="205" class="mid small soft">메일을 보냅니다</text>
+  <path class="way" d="M98 225 v19"/>
+  <path class="arrow" d="M93 243 h10 l-5 8 z"/>
+  <rect class="window" x="22" y="256" width="152" height="60" rx="6"/>
+  <text x="98" y="281" class="mid bold">내 메일함</text>
+  <text x="98" y="301" class="mid small soft">메일이 도착합니다</text>
+
+  <!-- 내 계정 밖 -->
+  <text x="336" y="24" class="bold small soft">내 계정 밖</text>
+  <rect class="window" x="334" y="34" width="134" height="88" rx="8"/>
+  <text x="401" y="63" class="mid name">논문 검색 사이트</text>
+  <text x="401" y="85" class="mid small soft">누가 찾는지는</text>
+  <text x="401" y="101" class="mid small soft">모릅니다</text>
+  <text x="259" y="46" class="mid small">찾을 낱말, 연구자 이름,</text>
+  <text x="259" y="61" class="mid small">논문과 학술지 번호</text>
+  <path class="way" d="M192 70 h127"/>
+  <path class="arrow" d="M318 65 v10 l8 -5 z"/>
+  <text x="259" y="92" class="mid small">새 논문</text>
+  <path class="way" d="M199 101 h127"/>
+  <path class="arrow" d="M200 96 v10 l-8 -5 z"/>
+  <rect class="window maybe" x="334" y="136" width="134" height="88" rx="8"/>
+  <text x="401" y="165" class="mid name">내가 고른 AI</text>
+  <text x="401" y="187" class="mid small soft">요약을 맡겼을</text>
+  <text x="401" y="203" class="mid small soft">때만 읽습니다</text>
+  <text x="259" y="156" class="mid small">관심사와 논문</text>
+  <path class="way maybe" d="M192 165 h127"/>
+  <path class="arrow" d="M318 160 v10 l8 -5 z"/>
+  <text x="259" y="194" class="mid small">점수와 요약</text>
+  <path class="way maybe" d="M199 203 h127"/>
+  <path class="arrow" d="M200 198 v10 l-8 -5 z"/>
+  <rect class="window" x="334" y="238" width="134" height="88" rx="8"/>
+  <text x="401" y="267" class="mid name">제작자</text>
+  <text x="401" y="289" class="mid small soft">받는 것이 없어</text>
+  <text x="401" y="305" class="mid small soft">알 수 없습니다</text>
+  <text x="259" y="254" class="mid small bold">나가는 것이 없습니다</text>
+  <path class="none" d="M192 268 h134"/>
+  <circle class="no" cx="259" cy="268" r="7"/>
+  <path class="no" d="M254 273 l10 -10"/>
+  <text x="259" y="294" class="mid small">프로그램 복사본</text>
+  <path class="way" d="M199 303 h127"/>
+  <path class="arrow" d="M200 298 v10 l-8 -5 z"/>
+  <text x="259" y="318" class="mid small soft">처음 한 번</text>
+
+  <text x="14" y="346" class="small soft">점선은 요약을 맡겼을 때만 오갑니다.</text>
+  <text x="14" y="363" class="small soft">GitHub 와 Google 은 내 계정을 맡아 두는 회사입니다.</text>
+</svg>

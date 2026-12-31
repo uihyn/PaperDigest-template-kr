@@ -6,7 +6,7 @@
 const PD = root.PD = root.PD || {};
 const WORKFLOW = "paper-digest.yml", REPO = "PaperDigest", DATA = "data";
 PD.english = root.document?.documentElement.lang === "en";     // 껍데기(index.html)의 lang 이 정한다
-PD.say = (korean, english) => (PD.english ? english : korean);
+const say = PD.say = (korean, english) => (PD.english ? english : korean);
 
 /* ---------------------------------------------------------------- 관심사 파일 (paperdigest/interests.py 와 같은 규칙) */
 
@@ -23,10 +23,10 @@ const BULLET = /^(?:[-*+•·]|\d{1,3}[.)])\s+/, EMPTY_BULLET = /^(?:[-*+•·]|
 const HEADING = /^##(?!#)\s*(.+?)\s*#*$/, THEME = /^#\s*(?:테마|theme)\s*[:：]\s*(.+?)\s*#*$/i;
 const CONDITION = /[(（]\s*(함께|with|예외|except|unless)\s*[:：]\s*[^()（）]*[)）]\s*$/i;
 
-function sectionOf(title) {
-  const name = title.normalize("NFKC").toLowerCase().replace(/[\s·・/()[\]{}:：'"`.,-]+/g, "");
-  return Object.keys(SECTIONS).find((kind) => SECTIONS[kind].includes(name)) || null;
-}
+/** 띄어쓰기와 기호, 대소문자를 뺀 이름. 제목과 테마 이름은 이것이 같으면 같은 것으로 본다. */
+const norm = (s) => s.normalize("NFKC").toLowerCase().replace(/[\s·・/()[\]{}:：'"`.,-]+/g, "");
+const sectionOf = (title) => Object.keys(SECTIONS).find((kind) => SECTIONS[kind].includes(norm(title))) || null;
+const nameIn = (theme) => theme[1].trim().replace(/^[`'"]+|[`'"]+$/g, "");      // THEME 에 맞은 줄에 적힌 이름
 
 /** 프로그램이 읽지 못하고 멈출 줄인지. */
 function broken(kind, item) {
@@ -45,7 +45,7 @@ PD.readInterests = function (text) {
   for (const line of lines.map((s) => s.trim())) {
     if (!line || line.startsWith(">") || /^[-*_]{3,}$/.test(line) || EMPTY_BULLET.test(line)) continue;
     const theme = THEME.exec(line), head = HEADING.exec(line);
-    if (theme) themes.push(now = { name: theme[1], summary: "", topics: [], claims: [], keywords: [], authors: [], exclude: [], mails: [] });
+    if (theme) themes.push(now = { name: nameIn(theme), summary: "", topics: [], claims: [], keywords: [], authors: [], exclude: [], mails: [] });
     if (/^#(?!#)/.test(line)) kind = null;
     else if (head) kind = sectionOf(head[1]);
     else if (kind === "summary") now.summary = `${now.summary}\n${line}`.trim();
@@ -55,8 +55,9 @@ PD.readInterests = function (text) {
   const sum = (kind) => parts.reduce((n, t) => n + t[kind].length, themes.length ? all[kind].length : 0);
   const blank = !themes.length && !all.summary && ["topics", "claims", "keywords", "authors", "exclude", "mails"].every((k) => !all[k].length);
   const bad = [all, ...themes].some((t) => ["keywords", "authors", "exclude"].some((k) => t[k].some((x) => broken(k, x))));
-  return { ...all, themes: themes.map((t) => t.name), counts: { keywords: sum("keywords"), authors: sum("authors") }, blank,
-           ok: !bad && parts.every(enough) && new Set(themes.map((t) => t.name)).size === themes.length };
+  const names = themes.map((t) => t.name);
+  return { ...all, themes: names, counts: { themes: names.length, keywords: sum("keywords"), authors: sum("authors") }, blank,
+           ok: !bad && parts.every(enough) && names.every(Boolean) && new Set(names.map(norm)).size === names.length };
 };
 
 /** AI 의 답에서 관심사 파일만 골라낸다. 앞뒤의 설명은 버리고, 프로그램이 읽지 못할 줄은 뺀다. */
@@ -83,16 +84,23 @@ PD.tidyAnswer = function (answer) {
 /** 칩으로 받은 낱말 하나를 관심사 파일의 한 줄로. 파일에서 뜻이 있는 기호는 뺀다. */
 PD.cleanTerm = (s) => s.replace(/[()（）:：;；,，<>`"“”]/g, " ").replace(/\s+/g, " ").replace(/^[-+•·#\s]+/, "").trim();
 
-/** 빈 양식(form)에 답을 채운다. 양식의 설명은 나중에 고칠 때 쓰라고 그대로 둔다. */
-PD.fillForm = function (form, { research = "", keywords = [], authors = [] }) {
-  const items = { keywords, authors }, out = [];
+/** 내 연구를 적은 말에서 파일의 제목이나 목록으로 읽힐 줄머리를 뗀 것. */
+const plain = (research) => research.split(/\n+/).map((s) => s.trim().replace(/^[#>*+-]+\s*/, "")).filter(Boolean).join("\n");
+/** 연구를 따로 설명하지 않은 주제는 이름이라도 '연구 주제' 칸에 적는다. AI 가 그것을 기준으로 평가한다. */
+const about = ({ name, research = "" }) => (plain(research) ? [] : [name]);
+
+/** 빈 양식(form)에 답을 채운다. 양식의 설명은 나중에 고칠 때 쓰라고 그대로 둔다.
+    연구 주제가 여럿이면(themes: [{ name, research, keywords, authors }]) 첫째는 양식에, 나머지는 그 아래에 테마로 하나씩 적는다. */
+PD.fillForm = function (form, { research = "", topics = [], keywords = [], authors = [], themes = [] }) {
+  if (themes.length > 1) return themes.slice(1).reduce((text, theme) => PD.addTheme(text, { first: themes[0].name, ...theme }), PD.fillForm(form, { ...themes[0], topics: about(themes[0]) }));
+  const items = { topics, keywords, authors }, out = [];
   let kind = null, waiting = "";
   for (const line of form.split("\n")) {
     const head = HEADING.exec(line.trim());
     if (head) {
       if (waiting) out.push(waiting, "");
       kind = sectionOf(head[1]);
-      waiting = kind === "summary" ? research.split(/\n+/).map((s) => s.trim().replace(/^[#>*+-]+\s*/, "")).filter(Boolean).join("\n") : "";
+      waiting = kind === "summary" ? plain(research) : "";
     } else if (items[kind]?.length && EMPTY_BULLET.test(line.trim())) {
       out.push(...items[kind].map((x) => `- ${x}`));
       items[kind] = [];
@@ -104,9 +112,151 @@ PD.fillForm = function (form, { research = "", keywords = [], authors = [] }) {
   return out.join("\n").replace(/\n{4,}/g, "\n\n\n");
 };
 
+/* ---------------------------------------------------------------- 저장해 둔 관심사에서 낱말과 연구자만 더하고 빼기 (paperdigest/edit.py 와 같은 규칙) */
+
+/** 줄들을 영역(name '' 은 공통, 나머지는 테마)과 칸으로 나눈다: [{ name, start, end, parts: [{ kind, heading, end, items: [[줄 번호, 글]] }] }] */
+function outline(lines) {
+  let inside = false;
+  const skip = lines.map((line) => {                              // <!-- 설명 --> 안
+    const open = line.indexOf("<!--"), hidden = inside || open >= 0;
+    if (open >= 0 && !line.includes("-->", open + 4)) inside = true; else if (inside && line.includes("-->")) inside = false;
+    return hidden;
+  });
+  const heads = lines.flatMap((line, i) => { const m = !skip[i] && THEME.exec(line.trim()); return m ? [{ name: nameIn(m), start: i }] : []; });
+  return [{ name: "", start: 0 }, ...heads].map((region, n, all) => {
+    const end = all[n + 1]?.start ?? lines.length, tops = [], parts = [];
+    for (let i = region.start; i < end; i++) if (!skip[i] && lines[i].trim().startsWith("#")) tops.push(i);
+    tops.forEach((heading, k) => {
+      const m = HEADING.exec(lines[heading].trim()), kind = m && sectionOf(m[1]), stop = tops[k + 1] ?? end, items = [];
+      if (!kind) return;
+      for (let i = heading + 1; i < stop; i++) {
+        const s = lines[i].trim();
+        if (!skip[i] && s && !s.startsWith(">") && !/^[-*_]{3,}$/.test(s) && !EMPTY_BULLET.test(s)) items.push([i, s.replace(BULLET, "").trim()]);
+      }
+      parts.push({ kind, heading, end: stop, items });
+    });
+    return { ...region, end, parts };
+  });
+}
+const itemsOf = (region, kind) => region.parts.filter((p) => p.kind === kind).flatMap((p) => p.items);
+
+/** 고칠 수 있는 곳들: [{ name, keywords: [줄], authors: [줄] }]. 테마가 없으면 하나, 있으면 테마마다 하나 (모든 테마에 쓰는 공통 칸은 적어 둔 것이 있을 때만). */
+PD.listsOf = function (text) {
+  const all = outline(text.split("\n")).map((r) => ({ name: r.name, keywords: itemsOf(r, "keywords").map((x) => x[1]), authors: itemsOf(r, "authors").map((x) => x[1]) }));
+  return all.filter((r, n) => n || all.length === 1 || r.keywords.length || r.authors.length);
+};
+
+/** name 영역의 kind(keywords, authors) 칸에 add 의 줄들을 넣고 drop 의 줄들을 지운 글. 새 줄은 마지막 항목 다음에 넣고, 나머지는 그대로 둔다. */
+PD.changeList = function (text, name, kind, add, drop) {
+  const lines = text.replace(/\n$/, "").split("\n"), region = () => outline(lines).find((r) => r.name === name), same = (list, x) => list.some((y) => y.toLowerCase() === x.toLowerCase());
+  if (!region()) return text;                                    // 그사이 사라진 테마
+  const { start, end, parts } = region(), part = parts.find((p) => p.kind === kind), have = itemsOf(region(), kind).map((x) => x[1]);
+  let block = add.filter((x) => !same(have, x)).map((x) => `- ${x}`), at = end;
+  if (block.length && part) {
+    at = part.heading + 1;
+    if (part.items.length) at = part.items.at(-1)[0] + 1;
+    else for (let i = at; i < part.end; i++) if (lines[i].trim() && !EMPTY_BULLET.test(lines[i].trim())) at = i + 1;       // 설명 줄 다음에
+    if (lines[at]?.trim().startsWith("#")) block = [...block, ""];
+  } else if (block.length) {                                     // 그 칸이 없으면 영역의 끝에 새로
+    while (at > start && !lines[at - 1].trim()) at--;
+    block = ["", `## ${kind === "keywords" ? say("키워드", "Keywords") : say("주목 저자", "Authors to follow")}`, ...block, ...(at < lines.length ? [""] : [])];
+  }
+  lines.splice(at, 0, ...block);
+  for (const [i, item] of itemsOf(region(), kind).reverse()) if (same(drop, item) && !same(add, item)) lines.splice(i, 1);
+  return lines.join("\n") + (text.endsWith("\n") ? "\n" : "");
+};
+
+/* ---------------------------------------------------------------- 연구 주제 여럿 ('# 테마: 이름' 줄로 나눈다. 테마마다 메일이 따로 온다) */
+
+const EVERY = ["공통", "전체", "모두", "common", "all"];            // 메일로 고칠 때 '모든 테마'를 뜻하는 말이라 이름으로 쓰지 않는다 (edit.py 의 COMMON_WORDS)
+const themeLine = (name) => say(`# 테마: ${name}`, `# Theme: ${name}`);
+/** 이름 칸에 적은 글을 테마의 제목 줄에 쓸 수 있게 다듬은 것. */
+PD.cleanName = (s) => s.replace(/[#<>`"“”]/g, " ").replace(/\s+/g, " ").trim().replace(/^'+|'+$/g, "");
+/** 이름들 가운데 쓸 수 없는 첫째: { at: 몇 번째, why: "empty" 비었다, "same" 앞의 것과 겹친다, "all" EVERY 가운데 하나다 }. 없으면 null. */
+PD.wrongName = function (names) {
+  const why = names.map((name, n) => (!norm(name) ? "empty" : EVERY.includes(norm(name)) ? "all" : names.slice(0, n).some((x) => norm(x) === norm(name)) ? "same" : ""));
+  const at = why.findIndex(Boolean);
+  return at < 0 ? null : { at, why: why[at] };
+};
+
+PD.hasTheme = (text, name) => outline(text.split("\n")).slice(1).some((region) => norm(region.name) === norm(name));
+/** 아직 나누지 않은 관심사에 붙일 만한 이름: 첫 키워드 줄의 이름표나 첫 낱말. */
+PD.suggestName = function (text) {
+  const line = (PD.listsOf(text).find((r) => r.keywords.length)?.keywords[0] || "").replace(CONDITION, ""), label = /^([^:：]+)[:：]\s*\S/.exec(line);
+  return PD.cleanName((label ? label[1] : line).split(/[,，;；]/)[0]).slice(0, 40);
+};
+/** 새 주제를 맨 아래에 더한 글. 아직 나누지 않은 글이면 이제까지의 관심사는 first 라는 주제가 된다. */
+PD.addTheme = function (text, { first, name, research = "", keywords = [], authors = [] }) {
+  const lines = text.trimEnd().split("\n"), regions = outline(lines), items = (list) => (list.length ? list : [""]).map((x) => `- ${x}`).join("\n");
+  if (regions.length === 1) lines.splice(regions[0].parts[0]?.heading ?? lines.length, 0, themeLine(first), "");      // 첫 칸 위에. 그 아래가 모두 first 의 것이 된다
+  const parts = [[say("연구 요약", "Research summary"), plain(research)], [say("연구 주제", "Research topics"), items(about({ name, research }))], [say("키워드", "Keywords"), items(keywords)], [say("주목 저자", "Authors to follow"), items(authors)]];
+  return [lines.join("\n").trimEnd(), themeLine(name), ...parts.filter(([, inside]) => inside).map(([title, inside]) => `## ${title}\n\n${inside}`)].join("\n\n") + "\n";
+};
+
+/** 주제의 이름을 바꾸거나 뺀 글. names 는 { 지금 이름: 새 이름, 뺄 것은 null }. 뺀 주제에 적은 것은 함께 사라진다. */
+PD.changeThemes = function (text, names) {
+  const lines = text.split("\n");
+  for (const { name, start, end } of outline(lines).slice(1).reverse()) {
+    if (names[name] === null) lines.splice(start, end - start); else if (names[name] && names[name] !== name) lines[start] = themeLine(names[name]);
+  }
+  return lines.join("\n").trimEnd() + "\n";
+};
+
+/* ---------------------------------------------------------------- 메일 받는 시각 (config.toml 의 send_time) */
+
+const two = (n) => String(n).padStart(2, "0");
+/** 시각 "07:00" 의 early 분 전: { at: "05:17", half: "오전", time: "5:17", words: "오전 5시 17분" } */
+PD.clock = function (time, early = 0) {
+  const [hour, minute] = time.split(":").map(Number), all = (hour * 60 + minute - early + 1440) % 1440, h = Math.floor(all / 60), m = all % 60, noon = h === 12 && !m;
+  const half = h < 12 ? say("오전", "AM") : say("오후", "PM"), short = h % 12 || 12;
+  return { at: `${two(h)}:${two(m)}`, half, time: `${short}:${two(m)}`,
+           words: say(`${noon ? "낮" : half}\u00a0${short}시${m ? ` ${m}분` : ""}`, noon ? "noon" : `${short}${m ? `:${two(m)}` : ""}\u00a0${half}`) };
+};
+
+const SETTING = (name) => new RegExp(`^(\\s*${name}\\s*=\\s*)("[^"]*"|'[^']*'|[^\\s#]+)`);
+/** 설정 글에서 name 값 하나. kind 는 [칸] 의 이름 ('' 은 맨 위). 없으면 null. */
+function setting(text, kind, name) {
+  let now = "";
+  for (const line of text.split("\n")) {
+    now = /^\s*\[\s*(\w+)\s*\]/.exec(line)?.[1] || now;
+    const m = now === kind && SETTING(name).exec(line);
+    if (m) return m[2].replace(/^["']|["']$/g, "");
+  }
+  return null;
+}
+/** 그 값만 바꾼 글. 옆의 설명은 그대로 두고, 줄이 없으면 그 칸의 첫 줄로 넣는다. */
+function withSetting(text, kind, name, value) {
+  const lines = text.split("\n"), top = (line) => /^\s*\[\s*(\w+)\s*\]/.exec(line)?.[1];
+  let now = "", first = kind ? -1 : lines.findIndex((line) => line.trim() && !line.trim().startsWith("#"));
+  for (let i = 0; i < lines.length; i++) {
+    now = top(lines[i]) || now;
+    if (now === kind && kind && first < 0) first = i + 1;
+    if (now === kind && SETTING(name).test(lines[i])) { lines[i] = lines[i].replace(SETTING(name), (_, before) => `${before}"${value}"`); return lines.join("\n"); }
+  }
+  if (first < 0) return `${text.trimEnd()}\n\n${kind ? `[${kind}]\n` : ""}${name} = "${value}"\n`.replace(/^\n+/, "");
+  lines.splice(first, 0, `${name} = "${value}"`);
+  return lines.join("\n");
+}
+
+/** 지금 받는 시각 "HH:MM" (적혀 있지 않으면 프로그램의 기본값). */
+PD.readTime = (text) => { const m = /^\s*(\d{1,2})[:시]\s*(\d{2})/.exec(setting(text, "", "send_time") || ""); return m ? `${two(+m[1])}:${m[2]}` : "07:00"; };
+/** 받는 시각을 time("08:00") 으로 바꾼 설정 글. 정기 메일이 AI 를 기다리는 시각(wait_until)은 언제나 그보다 늦게 둔다 (예전 프로그램은 아니면 멈춘다). */
+PD.setTime = function (text, time) {
+  const next = withSetting(text, "", "send_time", time), hour = parseInt(time, 10), until = setting(text, "review", "wait_until"), wait = (value) => withSetting(next, "review", "wait_until", value);
+  if (hour >= 18) return parseInt(until || "18", 10) <= hour ? wait(EVENING) : next;
+  return until === EVENING ? wait("18:00") : next;                // 저녁으로 미뤄 두었던 것을 되돌린다
+};
+const EVENING = "23:00";
+
 /* ---------------------------------------------------------------- 메일마다 한 통의 최대 논문 수 (config.toml 의 max_papers, paperdigest/config.py) */
 
 PD.SUGGESTED = { daily: 15, weekly: 5, monthly: 10, quarterly: 10 };     // 정하려는 사람에게 권하는 수 (config.py 의 SUGGESTED 와 같음). 처음에는 0, 제한이 없다
+
+/** 지금 정해 둔 수: { daily: 15, … } (0 은 제한 없음). 그 줄이 없는 예전 파일이면 null. */
+PD.readMost = function (text) {
+  const all = Object.keys(PD.SUGGESTED).map((kind) => [kind, setting(text, kind, "max_papers")]);
+  return all.some(([, n]) => n === null) ? null : Object.fromEntries(all.map(([kind, n]) => [kind, parseInt(n, 10) || 0]));
+};
 
 /** 설정 파일의 max_papers 를 most({ daily: 15, … }) 로 바꾼 글. 숫자만 바꾸고 옆의 설명은 제자리에 둔다. 그 줄이 없는 예전 파일이면 null. */
 PD.setMost = function (text, most) {
@@ -226,6 +376,13 @@ PD.findRepo = (call) => seek(call, async (full) => {
   await call("GET", `/repos/${full}/actions/workflows/${WORKFLOW}`);
   return { full: repo.full_name, branch: repo.default_branch, open: !repo.private };
 });
+/** 남이 하듯 열쇠 없이 저장소를 열어 본다. 열리면 true(공개), 없는 저장소로 보이면 false(비공개), 알 수 없으면 null (paperdigest/privacy.py 의 look). */
+PD.isOpen = async function (full, fetcher = (...a) => root.fetch(...a)) {
+  try {
+    const { ok, status } = await fetcher(`https://api.github.com/repos/${full}`, { cache: "no-store", credentials: "omit", referrerPolicy: "no-referrer" });
+    return ok || (status === 404 ? false : null);
+  } catch { return null; }
+};
 
 const place = (path) => path.split("/").map(encodeURIComponent).join("/");
 PD.readFile = async function (call, repo, path, ref = "") {
@@ -236,6 +393,11 @@ PD.readFile = async function (call, repo, path, ref = "") {
     if (e.status === 404) return null;
     throw e;
   }
+};
+/** 저장소에 지금 정해져 있는 것: 받는 시각, 최대 논문 수, 관심사 파일(이름은 file). */
+PD.readSettings = async function (call, repo, file) {
+  const [config, mine] = await Promise.all(["config.toml", file].map((path) => PD.readFile(call, repo, path))), text = mine?.text || "";
+  return { time: PD.readTime(config?.text || ""), most: PD.readMost(config?.text || ""), file: text, counts: PD.readInterests(text).counts };
 };
 PD.writeFile = (call, repo, path, text, sha, message) =>
   call("PUT", `/repos/${repo}/contents/${place(path)}`, { message, content: PD.toBase64(encode(text)), ...(sha && { sha }) });
@@ -289,8 +451,11 @@ PD.watchRun = async function (call, repo, run, wait = nap, minutes = 25) {
 
 /* ---------------------------------------------------------------- 아침 알람 (tools/morning-alarm.gs) */
 
-/** 알람 글의 맨 위 칸(REPO, TOKEN, TIMEZONE)을 채운다. */
-PD.fillAlarm = (script, values) => script.replace(/^const (REPO|TOKEN|TIMEZONE) = '[^']*'/gm, (line, name) => (values[name] ? `const ${name} = '${values[name]}'` : line));
+/** 알람이 울릴 시각: 메일 받는 시각의 15분 전 (run.py 의 MAX_WAIT 가 그 사이를 기다린다). */
+PD.ring = (time) => { const [hour, minute] = PD.clock(time, 15).at.split(":").map(Number); return { MORNING_HOUR: hour, MORNING_MINUTE: minute }; };
+/** 알람 글의 맨 위 칸(REPO, TOKEN, TIMEZONE)과 울릴 시각을 채운다. */
+PD.fillAlarm = (script, values, time) => script.replace(/^const (REPO|TOKEN|TIMEZONE) = '[^']*'/gm, (line, name) => (values[name] ? `const ${name} = '${values[name]}'` : line))
+  .replace(/^const (MORNING_HOUR|MORNING_MINUTE) = \d+/gm, (_, name) => `const ${name} = ${PD.ring(time)[name]}`);
 
 /** 알람용 열쇠가 깨울 수 있는 저장소의 이름. 어느 저장소인지 모르면(known 이 없으면) 찾는다.
     켜져 있는 자동 실행을 '켜기'는 아무것도 바꾸지 않으면서, 깨울 수 있는 열쇠인지 알려 준다 (other 는 열쇠 탓이 아님). */

@@ -19,8 +19,8 @@ const editor = (file, lines, todo) => ({
 /** 이 저장소 하나만 여는 열쇠를 만드는 GitHub 화면. allowed 는 미리 골라져 있는 권한들. */
 const keyPage = (allowed) => ({
   todo: [say("{Only select repositories} 누르고 {PaperDigest} 고르기", "{Only select repositories}, then pick {PaperDigest}"),
-         say("맨 아래 {!Generate token}, 뜬 창에서 한 번 더", "{!Generate token} at the bottom, and once more in the box"),
-         say("나온 글자 옆의 {copy} 누르기", "Press {copy} next to the letters that appear")],
+         say("맨 아래 {!Generate token}, 뜬 창에서도", "{!Generate token} at the bottom, then again in the box"),
+         say("나온 글자 옆의 {copy} 누르기", "Press {copy} next to the new key")],
   pictures: [
     [1, KEY_PAGE, `<p class="label">Repository access</p><div class="row dim">Public repositories</div><div class="row dim">All repositories</div><div class="row on hit">Only select repositories</div>
       <div class="under"><span class="pick">Select repositories ▾</span><div class="drop"><span class="hit">PaperDigest</span></div></div>`],
@@ -34,6 +34,12 @@ const limits = (most) => {
   const numbers = Object.values(most).map((n) => `{${n}}`).join(" ");
   return editor("config.toml", Object.entries(most).flatMap(([kind, n]) => [`[${kind}]`, `max_papers = ${n}`]),
                 [say(`{max_papers} 네 곳에 위에서부터 ${numbers} 적기`, `In the four {max_papers} lines, from the top, type ${numbers}`)]);
+};
+
+/** 설정 파일의 받는 시각을 직접 바꾸는 화면. 저녁이면 정기 메일이 AI 를 기다리는 시각도 그보다 늦게 (예전 프로그램은 아니면 멈춘다). */
+const hour = (time) => {
+  const late = parseInt(time, 10) >= 18, change = (name, value) => say(`{${name}} 의 따옴표 안을 {${value}} 로 바꾸기`, `Change {${name}} to {${value}}, inside the quotes`);
+  return editor("config.toml", [`send_time = "${time}"`, ...(late ? ["", "[review]", 'wait_until = "23:00"'] : [])], [change("send_time", time), ...(late ? [change("wait_until", "23:00")] : [])]);
 };
 
 /** fill 은 할 일과 그림에 채울 답. */
@@ -64,8 +70,8 @@ PD.scenes = (fill = {}) => ({
   },
   app: {
     todo: [say("오른쪽 위 계정이 {from} 인지 보기", "Check that the account at the top right is {from}"),
-           say("이름 칸에 {PaperDigest} 적고 {*만들기}", "Type {PaperDigest} as the name, then {*Create}"),
-           say("나온 16자리를 끌어서 고르고 {Ctrl+C}", "Select the 16 letters that appear and press {Ctrl+C}")],
+           say("이름 칸에 {PaperDigest} 적고 {*만들기}", "Name it {PaperDigest}, then {*Create}"),
+           say("나온 16자리를 끌어서 고르고 {Ctrl+C}", "Select the 16 letters, then {Ctrl+C}")],
     pictures: [
       [2, APP_PAGE, `<span class="who" data-fill="from"></span><h4>${say("앱 비밀번호", "App passwords")}</h4><p class="label">${say("앱 이름", "App name")}</p><div class="box hit">PaperDigest</div><div class="end"><span class="go google hit">${say("만들기", "Create")}</span></div>`],
       [3, APP_PAGE, `<div class="dialog"><h4>${say("생성된 앱 비밀번호", "Generated app password")}</h4><div class="letters hit">abcd efgh ijkl mnop</div></div>`],
@@ -76,6 +82,19 @@ PD.scenes = (fill = {}) => ({
   zone: editor("paper-digest.yml", ["on:", "  schedule:", "    - cron: '47 4,6,8,10,13,15,18,21 * * *'", "      timezone: 'America/New_York'"],
                [say("", "Find {America/New_York} near the top"), say("", "Replace it with yours {Ctrl+V}, keep the quotes")]),
   most: limits(fill.most || PD.SUGGESTED),
+  time: hour(fill.time || "07:00"),
+  fix: editor(say("관심사.md", "interests.md"), say(["## 키워드", "- mitophagy", "- PINK1", "", "## 주목 저자", "- Richard Youle"], ["## Keywords", "- mitophagy", "- PINK1", "", "## Authors to follow", "- Richard Youle"]),
+              [say("{## 키워드} 나 {## 주목 저자} 아래에 {- 낱말} 을 한 줄에 하나씩 적기", "Under {## Keywords} or {## Authors to follow}, type {- word}, one per line"), say("뺄 것은 그 줄을 지우기", "To remove one, delete its line")]),
+  update: {
+    todo: [say("{DIGEST_TO} 옆의 연필 누르기", "Press the pencil next to {DIGEST_TO}"), say("빈 칸에 새 주소 {Ctrl+V}", "{Ctrl+V} the new address into the empty box"), say("{!Update secret} 누르기", "Press {!Update secret}")],
+    pictures: [[1, "github.com/…/settings/secrets/actions", '<p class="label">Repository secrets</p><div class="line"><b>DIGEST_TO</b><span class="pick hit">✎</span><span class="pick">🗑</span></div><div class="line dim"><b>SMTP_PASSWORD</b><span class="pick">✎</span><span class="pick">🗑</span></div>'],
+      [2, "github.com/…/settings/secrets/actions/DIGEST_TO", '<h4>Actions secrets / Update secret</h4><div class="box hit">name@example.com</div><div class="end"><span class="go hit">Update secret</span></div>']],
+  },
+  move: {
+    todo: [say("전에 만든 알람 열기 (이름을 정하지 않았으면 {제목 없는 프로젝트})", "Open your alarm ({Untitled project}, unless you named it)"), say(`{MORNING_HOUR} 뒤의 숫자를 {${fill.hour}} 로 바꾸기`, `Change the number after {MORNING_HOUR} to {${fill.hour}}`),
+           ...(fill.minute === 45 && !fill.both ? [] : [say(`{MORNING_MINUTE} 뒤의 숫자를 {${fill.minute}} 로 바꾸기`, `Change the number after {MORNING_MINUTE} to {${fill.minute}}`)]), say("저장하기 {Ctrl+S}, 그리고 위쪽의 {▷ 실행}", "Save it {Ctrl+S}, then press {▷ Run} at the top")],
+    pictures: [[2, SCRIPT_PAGE, `<div class="lines">const TIMEZONE = '…';\nconst MORNING_HOUR = <span class="hit">${fill.hour}</span>;\nconst MORNING_MINUTE = ${fill.minute};</div>`]],
+  },
   secret: {
     todo: [say("{Name} 칸에 {Ctrl+V}", "{Ctrl+V} into {Name}"), say("{paste} 누르고, {Secret} 칸에 {Ctrl+V}", "Press {paste}, then {Ctrl+V} into {Secret}"), say("{!Add secret} 누르기", "Press {!Add secret}")],
     pictures: [[1, "github.com/…/settings/secrets/actions/new", `<h4>Actions secrets / New secret</h4><p class="label">Name</p><div class="box hit" data-fill="name"></div>
