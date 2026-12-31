@@ -251,9 +251,25 @@ class RunTest(RunBase):
         self.assertEqual(self.finder.calls, [])
         self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
         self.assertEqual((ctx.errors, ctx.warnings), ([], []))
-        self.cfg.send_time = dt.time(9, 0)
-        ctx = self.run_at(at(15, 1, 50))           # 보내는 시각 7시간 전보다 이르면 아직 모으지 않음
+        self.cfg.send_time = dt.time(12, 0)
+        ctx = self.run_at(at(15, 1, 50))           # 보내는 시각 10시간 전보다 이르면 아직 모으지 않음
         self.assertTrue(any("아직 이릅니다 (02:00부터)" in r for r in ctx.report))
+        self.assertEqual(len(self.sender.sent), 1)
+
+    def test_evening_mail(self):
+        """저녁 8시에 받는 사람: 낮에 모아 저녁에 보낸다. 예약 실행이 늦어 자정을 넘겨도 하루를 미루지 않고, 두 번 보내지도 않는다."""
+        self.cfg.send_time, self.cfg.wait_until = dt.time(20, 0), dt.time(23, 0)
+        self.run_at(at(14, 11, 20))
+        self.assertEqual((self.subjects(), len(self.finder.calls)), ([], 1))
+        self.run_at(at(14, 19, 40))                # 알람이 깨웠으면 기다렸다가 제시각에
+        self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
+        self.finder.batches = [[paper_like(sample_records()[0], "41500016", "piRNA targeting again")]]
+        self.run_at(at(15, 12, 5))
+        self.assertEqual(len(self.sender.sent), 1)
+        self.run_at(at(16, 0, 35))                 # 알람이 없어, 저녁에 돌 실행이 자정을 넘겨 왔다
+        self.assertEqual(self.subjects()[1:], ["일일 새 논문 1편 · 12월 15일"])
+        self.run_at(at(16, 3, 10))
+        self.assertEqual((len(self.sender.sent), len(self.finder.calls)), (2, 2))
 
     def test_back_after_a_pause(self):
         """자동 실행을 껐다 켜면 (안내의 '다시 시작하기') 쉬는 동안 나온 논문을 30일 것까지 다음 일일 메일 한 통에 담는다."""

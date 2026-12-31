@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from paperdigest import __main__ as cli
-from paperdigest import config, details, europepmc, impact, inbox, review, run, wake
+from paperdigest import config, details, europepmc, impact, inbox, privacy, review, run, wake
 from paperdigest.mailer import Secrets
 from paperdigest.match import Matcher
 from paperdigest.store import Store, open_data
@@ -214,6 +214,19 @@ class CliTest(unittest.TestCase):
         with mock.patch.object(run, "run_once", return_value=ctx), self.assertLogs("paperdigest", level="INFO"):
             self.assertEqual(cli.cmd_workflow(self.t.repo, "자동"), 0)
         self.assertIn("- ⚠ 모으기: Europe PMC", self.summary.read_text(encoding="utf-8"))
+
+    def test_warns_when_everybody_can_see_the_repository(self):
+        """'다른 사람은 볼 수 없다'고 메일에 적으므로, 실행할 때마다 저장소가 비공개인지 남처럼 열어 본다."""
+        done = SimpleNamespace(report=["새 논문 없음"], errors=[], warnings=[])
+        busy = europepmc.SourceError("HTTP 503", transient=True)
+        with mock.patch.dict(os.environ, GITHUB_ACTIONS="true"), mock.patch.object(run, "run_once", return_value=done):
+            for seen, in_run, in_check in ((True, "공개되어 있어", "⚠ 저장소: 이 저장소는 공개되어 있어"), (False, "", "✔ 저장소: 비공개"), (None, "", "")):
+                with self.subTest(seen=seen), mock.patch.object(privacy, "look", return_value=seen), redirect_stdout(io.StringIO()) as shown:
+                    with mock.patch.object(cli, "log"):
+                        self.assertEqual(cli.cmd_workflow(self.t.repo, "자동"), 0)
+                    self.assertEqual("::warning::이 저장소는 공개되어 있어" in shown.getvalue(), bool(in_run))
+                    code, text = self.check_with(busy)
+                    self.assertEqual((code, in_check in text, "저장소: " in text), (0, True, bool(in_check)))
 
     def test_rests_until_secrets_are_set(self):
         """새로 만든 저장소: 비밀값이 없으면 관심사.md 가 빈칸 그대로여도 실패하지 않고 쉰다. 넣은 뒤에는 무엇이 틀렸는지 알린다."""

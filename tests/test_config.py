@@ -1,10 +1,20 @@
-"""config.toml 읽기: 한 통에 실을 최대 논문 수."""
+"""config.toml 읽기: 받는 시각과, 한 통에 실을 최대 논문 수."""
 
+import datetime as dt
 import unittest
 
 from paperdigest import config
 from paperdigest.config import SUGGESTED, Config, ConfigError
 from paperdigest.periods import KINDS
+
+
+class TimeTest(unittest.TestCase):
+    def test_evening(self):
+        """저녁에 받는 사람은 send_time 한 줄만 고쳐도 된다. 정기 메일이 AI 를 기다리는 시각은 저절로 그 뒤로."""
+        for send, wait, until in (("07:00", "18:00", dt.time(18)), ("17:00", "18:00", dt.time(18)), ("18:00", "18:00", dt.time(22)),
+                                  ("19:30", "18:00", dt.time(23, 30)), ("21:00", "18:00", dt.time(23, 59)), ("21:00", "23:00", dt.time(23))):
+            cfg = config.parse(f'send_time = "{send}"\n[review]\nwait_until = "{wait}"\n')
+            self.assertEqual((cfg.send_time.strftime("%H:%M"), cfg.wait_until), (send, until))
 
 
 class PapersTest(unittest.TestCase):

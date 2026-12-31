@@ -11,6 +11,7 @@ from paperdigest import periods, render
 from paperdigest.ask import Ask
 from paperdigest.match import Matcher
 from paperdigest.models import Author, Impact, Paper, ThemeMatch
+from paperdigest.version import CONTACT, VERSION
 
 from helpers import sample_config, sample_interests, sample_papers
 
@@ -368,16 +369,25 @@ class OrderTest(unittest.TestCase):
         self.assertIn("이유 2", html)
 
     def test_where_to_change_it(self):
-        """메일 맨 아래에 최대 논문 수와 그것을 정하는 곳. 처음에는 권하는 수도. 저장소를 알면 바로 고치는 화면으로 잇는다."""
-        papers = self.papers(9)
+        """메일 맨 아래에 지금의 최대 논문 수와, 내 저장소의 설정을 바꾸는 화면을 여는 버튼. GitHub 밖에서 돌면 고칠 파일을 알린다."""
+        def mails():
+            papers = self.papers(9)
+            return ((self.daily(papers, most=8), "최대 8편"), (self.daily(papers), "제한 없음"),
+                    (render.periodic(self.WEEK, self.profile, self.cfg, papers, None, []), "제한 없음"))
+
+        url = "https://uihyn.github.io/PaperDigest-template-kr/#settings/o/r"
         with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "o/r"}):
-            for mail, kind, now, then in ((self.daily(papers, most=8), "daily", "점수가 높은 순으로 최대 8편. 바꾸려면", "(0 은 제한 없음)"),
-                                          (self.daily(papers), "daily", "제한 없음, 점수가 높은 순. 최대 편수를 정하려면", "(15편 추천)"),
-                                          (render.periodic(self.WEEK, self.profile, self.cfg, papers, None, []), "weekly", "제한 없음", "(5편 추천)")):
-                self.assertRegex(mail.html, rf"<b>논문 수</b> · {re.escape(now)}.* 저장소의 <a href=\"https://github\.com/o/r/edit/main/config\.toml\""
-                                 rf".*\[{kind}\] 의 max_papers 를 고치세요 {re.escape(then)}")
-        with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": "", "GITHUB_REPOSITORY": ""}):
-            self.assertIn("저장소의 config.toml 에서 [daily] 의", self.daily(papers).html)
+            for mail, most in mails():
+                self.assertIn(f"<b>논문 수</b> · 점수가 높은 순, {most}<", mail.html)
+                self.assertRegex(mail.html, rf'<a href="{re.escape(url)}" [^>]*>설정 바꾸기</a>')
+                self.assertRegex(mail.text, rf"\n\n설정 바꾸기 [^\n]*: {re.escape(url)}\nPaperDigest 가 [^\n]+\n왜 그런지 보기: \S+\nPaperDigest · 버전 [\d.]+ · 제작자 연락처 \S+$")
+        for server in ("", "https://git.example.com"):
+            with mock.patch.dict(os.environ, {"GITHUB_SERVER_URL": server, "GITHUB_REPOSITORY": "o/r"}):
+                for mail, _ in mails():
+                    self.assertIn("<b>설정 바꾸기</b> · 저장소의 관심사.md (관심사), config.toml", mail.html)
+                    self.assertNotIn("설정 바꾸기", mail.text)
+                    self.assertTrue(mail.text.endswith(f"/#privacy\nPaperDigest · 버전 {VERSION.replace('-', '.')} · 제작자 연락처 {CONTACT}"))
+                    self.assertRegex(mail.html, rf'버전 {VERSION.replace("-", ".")} · 제작자 연락처 <a href="mailto:{re.escape(CONTACT)}[?"]')
 
 
 if __name__ == "__main__":

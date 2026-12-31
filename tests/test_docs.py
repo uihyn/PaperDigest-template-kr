@@ -2,7 +2,8 @@
 
 한국어 안내는 최상위에, 영어 공유용 저장소에만 들어가는 영어 안내는 영어판/ 에 있다 (그 저장소에서는 최상위에 놓인다). 있는 것은 모두 본다.
 
-README.md 의 3단계부터를 고쳤으면 체크리스트(.github/ISSUE_TEMPLATE/setup.md)와 설치 페이지가 쓰는 글(docs/requests.js)을 다시 만들고,
+프로그램이나 설치 페이지를 고쳤으면 버전(paperdigest/version.py)을 오늘 날짜로 바꾸고, README.md 의 3단계부터를 고쳤으면
+체크리스트(.github/ISSUE_TEMPLATE/setup.md)와 설치 페이지가 쓰는 글(docs/requests.js)을 다시 만들고,
 한국어 글을 고쳤으면 영어판의 같은 글도 맞춰 고친 뒤 기록(영어판/맞춘-글.txt)을 다시 쓴다:
 
   python3 tests/test_docs.py --write                    (영어판도 고쳤을 때)
@@ -26,14 +27,16 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from paperdigest import ask, config, lang, run, wake  # noqa: E402
+from paperdigest import ask, config, lang, run, version, wake  # noqa: E402
 from paperdigest.store import DATA_BRANCH, REQUEST_FILE  # noqa: E402
 
 GUIDE, CHECKLIST, WORKFLOW = "README.md", ".github/ISSUE_TEMPLATE/setup.md", f".github/workflows/{config.WORKFLOW}"
 PAGE, REQUESTS = "docs/index.html", "docs/requests.js"      # 클릭하며 설치하는 페이지와, 그 페이지가 복사해 주는 글
 DOORBELL, ALARM = "tools/gmail-doorbell.gs", "tools/morning-alarm.gs"
+VERSION = ROOT / "paperdigest/version.py"
+AHEAD = {name: int(n) for name, n in re.findall(r"(\w+): (\d+)", re.search(r"const AHEAD = \{(.*)\};", (ROOT / "docs/setup/app.js").read_text(encoding="utf-8"))[1])}     # AI 마다 메일보다 몇 분 먼저 시작하는지
 REPO = "/주인/저장소"            # GitHub 에서 문서를 연 주소는 <저장소>/blob/main/<문서>
-SCREENS = rf"(settings(/secrets/actions(/new)?)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
+SCREENS = rf"(settings(/access|/secrets/actions(/new)?)?|actions/workflows/paper-digest\.yml|issues/new\?template=setup\.md|blob/{DATA_BRANCH}/{REQUEST_FILE})$"
 OVERLAY = ROOT / "영어판"
 RECORD = OVERLAY / "맞춘-글.txt"
 
@@ -61,7 +64,7 @@ class Edition:
             return self.base / name
         if name in self.forms:
             return ROOT / "tests/fixtures" / self.forms[name]
-        return (ROOT if name.startswith(("paperdigest/", "tests/")) else self.base) / name
+        return (ROOT if name.startswith(("paperdigest/", "tests/", "docs/setup/")) else self.base) / name
 
     def read(self, name: str) -> str:
         return self.path(name).read_text(encoding="utf-8")
@@ -109,6 +112,7 @@ SAME = [GUIDE, WORKFLOW, DOORBELL, ALARM, ".claude/CLAUDE.md", ".agents/AGENTS.m
 PAIRS = {**{name: name for name in (*SAME, PAGE)}, KOREAN.manual: ENGLISH.manual,
          "docs/그림/설치-버튼.svg": "docs/pictures/setup-button.svg", "docs/그림/본떠-만들기.svg": "docs/pictures/use-template.svg", "docs/그림/저장하기.svg": "docs/pictures/save.svg",
          "docs/그림/비밀값-넣기.svg": "docs/pictures/secrets.svg", "docs/그림/실행하기.svg": "docs/pictures/run.svg",
+         "docs/그림/정보의-흐름.svg": "docs/pictures/data-flow.svg",
          **{f"tests/fixtures/{ko}": f"tests/fixtures/{en}" for ko, en in zip(KOREAN.forms.values(), ENGLISH.forms.values())}}
 
 
@@ -123,12 +127,13 @@ def checklist(e: Edition) -> str:
 
 
 def requests(e: Edition) -> str:
-    """설치 페이지가 복사해 주는 글: 빈 관심사 양식, README.md 의 상자에 든 요청문·지시문, 아침 알람."""
+    """설치 페이지가 쓰는 글: 빈 관심사 양식, README.md 의 상자에 든 요청문·지시문, 아침 알람. 그리고 버전과 제작자 연락처."""
     boxes = [textwrap.dedent(m) for m in re.findall(r"^ *```text\n(.*?)^ *```$", e.read(GUIDE), re.S | re.M)]
     texts = {"form": e.read(f"tests/fixtures/{next(iter(e.forms.values()))}"),
-             **dict(zip(("ask", "claude", "gemini_try", "gemini", "chatgpt"), boxes, strict=True)), "alarm": e.read(ALARM)}
-    head = say_in(e, f"README.md, 빈 관심사 양식, {ALARM} 에서 옮겨 온 글. 손으로 고치지 않는다: python3 tests/test_docs.py --write",
-                  f"Texts taken from README.md, the blank interests form and {ALARM}. Do not edit by hand: python3 tests/test_docs.py --write")
+             **dict(zip(("ask", "claude", "gemini_try", "gemini", "chatgpt"), boxes, strict=True)), "alarm": e.read(ALARM),
+             "version": version.VERSION, "contact": version.CONTACT}
+    head = say_in(e, f"README.md, 빈 관심사 양식, {ALARM}, paperdigest/version.py 에서 옮겨 온 글. 손으로 고치지 않는다: python3 tests/test_docs.py --write",
+                  f"Texts taken from README.md, the blank interests form, {ALARM} and paperdigest/version.py. Do not edit by hand: python3 tests/test_docs.py --write")
     return f"/* {head} */\nwindow.PD_TEXT = {json.dumps(texts, ensure_ascii=False, indent=1)};\n"
 
 
@@ -152,6 +157,14 @@ def anchors(text: str) -> set[str]:
 
 def mark(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:12]
+
+
+def code() -> str:
+    """세 저장소가 똑같이 가진 프로그램과 설치 페이지의 지문. 이것이 달라지면 버전도 달라져야 한다."""
+    files = [p for folder in (ROOT / "paperdigest", ROOT / "docs/setup") for p in folder.rglob("*")
+             if p.is_file() and p != VERSION and "__pycache__" not in p.parts]
+    marks = sorted(f"{p.relative_to(ROOT).as_posix()} {mark(p)}" for p in files)
+    return hashlib.sha256("\n".join(marks).encode()).hexdigest()[:12]
 
 
 def recorded() -> dict[str, tuple[str, str]]:
@@ -187,7 +200,7 @@ class LinkTest(DocTest):
     def test_documents(self):
         for e, name in self.each(GUIDE, "manual"):
             for link in links(e.read(name)):
-                if not link.startswith("https://"):
+                if not link.startswith(("https://", "mailto:")):
                     with self.subTest(link=link):
                         self.follow(e, f"blob/main/{name}", link)
 
@@ -251,6 +264,16 @@ class GuideTest(DocTest):
         for e in self.each():
             self.assertTrue(e.read(CHECKLIST) == checklist(e), "README.md 와 체크리스트가 다릅니다: python3 tests/test_docs.py --write")
             self.assertTrue(e.read(REQUESTS) == requests(e), "README.md 와 설치 페이지의 글이 다릅니다: python3 tests/test_docs.py --write")
+
+    def test_version_is_up_to_date(self):
+        """메일과 설치 페이지에 보이는 버전은 프로그램을 마지막으로 고친 날이다."""
+        self.assertEqual(version.CODE, code(), "프로그램이나 설치 페이지가 바뀌었습니다. 버전도 바꾸세요: python3 tests/test_docs.py --write")
+        self.assertRegex(version.VERSION, r"^20\d\d-\d\d-\d\d$")
+
+    def test_contact(self):
+        """설명서에 적은 연락처는 메일과 설치 페이지에 나오는 제작자의 것이고, 다른 주소는 없다."""
+        for e in self.each():
+            self.assertEqual(set(re.findall(r"[\w.+-]+@[\w-]+(?:\.\w+)+", e.read(e.manual))), {version.CONTACT})
 
     def test_only_one_document_to_read_first(self):
         """저장소에 들어오면 무엇부터 읽을지 헷갈리지 않게, 최상위에는 안내 문서를 README.md 하나만 둔다."""
@@ -328,10 +351,11 @@ class SettingsTest(DocTest):
             send, about = dt.timedelta(hours=send.hour, minutes=send.minute), dt.timedelta(minutes=15)      # Apps Script 는 정한 시각의 앞뒤 15분 안에 울린다
             self.assertLessEqual(rings + about, send)                # 늦어도 보내는 시각에는 깨우고
             self.assertLessEqual(send - (rings - about), run.MAX_WAIT)      # 일찍 깨워도 프로그램이 보내는 시각까지 기다린다
-            times = re.findall(r"(?m)^\| (\d+):(\d+)[^|]*\| `- cron.*\| (\d+)(?:시 |:)(\d+)분? \|$", e.read(e.manual))     # '메일 시각 바꾸기' 의 표
-            self.assertGreater(len(times), 3)
-            for *mail, h, m in times:
-                self.assertEqual(dt.timedelta(hours=int(mail[0]), minutes=int(mail[1])) - dt.timedelta(hours=int(h), minutes=int(m)), send - rings, mail)
+            rows = [[dt.timedelta(hours=int(h), minutes=int(m)) for h, m in re.findall(r"(\d+)(?::|시 )(\d+)", line)]
+                    for line in re.findall(r"(?m)^\| \d\d:\d\d.*\|$", e.read(e.manual))]       # '메일 시각 바꾸기' 의 표: 메일, AI 세 가지, 알람
+            self.assertGreater(len(rows), 3)
+            for mail, *early in rows:
+                self.assertEqual([(mail - x) / dt.timedelta(minutes=1) for x in early], [*AHEAD.values(), (send - rings) / dt.timedelta(minutes=1)], mail)
 
 
 @unittest.skipUnless(OVERLAY.is_dir(), "영어판/ 이 있는 저장소에서만")
@@ -360,6 +384,8 @@ class TwoEditionsTest(unittest.TestCase):
         self.assertEqual(re.findall(KOREAN.step, KOREAN.read(GUIDE)), re.findall(ENGLISH.step, ENGLISH.read(GUIDE)))
         ko, en = (re.findall(r'<img src="(docs/[^"]+)"', e.read(GUIDE)) for e in (KOREAN, ENGLISH))        # .github/ 의 메일 예시는 빼고
         self.assertEqual([PAIRS[p] for p in ko], en)
+        ko, en = (re.findall(r'<img src="([^"]+)"', e.read(e.manual)) for e in (KOREAN, ENGLISH))
+        self.assertEqual([PAIRS[f"docs/{p}"] for p in ko], [f"docs/{p}" for p in en])
 
     def test_same_settings(self):
         """설정 이름이 같은지. 말은 영어판에만, 시간대는 한국어판에만 적는다 (영어판은 자동 실행 파일에서 읽음)."""
@@ -383,7 +409,20 @@ class TwoEditionsTest(unittest.TestCase):
         self.assertEqual(ko, en)
 
 
+def renew_version() -> None:
+    """프로그램이 바뀌었으면 버전을 오늘(한국 날짜)로."""
+    if version.CODE == (now := code()):
+        return
+    version.VERSION, version.CODE = dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date().isoformat(), now
+    text = VERSION.read_text(encoding="utf-8")
+    for name in ("VERSION", "CODE"):
+        text = re.sub(rf'(?m)^{name} = "[^"]*"( *)', lambda m: f'{name} = "{getattr(version, name)}"'.ljust(len(m[0])) if m[1] else f'{name} = "{getattr(version, name)}"', text)
+    VERSION.write_text(text, encoding="utf-8")
+    print(f"버전을 {version.VERSION} 로 바꿨습니다")
+
+
 def write(nothing_to_translate: list[str]) -> None:
+    renew_version()
     for e in EDITIONS:
         e.path(CHECKLIST).parent.mkdir(parents=True, exist_ok=True)
         for name, text in ((CHECKLIST, checklist(e)), (REQUESTS, requests(e))):

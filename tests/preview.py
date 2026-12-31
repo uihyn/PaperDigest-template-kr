@@ -1,5 +1,5 @@
 """메일 미리보기: 시험용 논문으로 매일(요약 있는 날·없는 날·요약본)·주간 메일과 메일 창구 답장 HTML 을 preview/ 에 만든다.
-설치 페이지도 파일 하나(setup.html)로 만든다. 올려 둔 페이지와 똑같이 진짜로 설정하므로, 보기만 하려면 '설치하기' 앞에서 멈춘다.
+설치 페이지도 파일 하나(setup.html)로 만든다. 올려 둔 페이지와 똑같이 진짜로 설정하므로, 보기만 하려면 '설정하기' 앞에서 멈춘다.
 
   python3 tests/preview.py          config.toml 의 말로 preview/ 에
   python3 tests/preview.py en       영어로 preview/en/ 에 (ko 면 한국어로 preview/ko/ 에)
@@ -10,6 +10,7 @@ example.html 은 가상의 논문 한 편으로 만든 메일로, README 의 그
 import base64
 import datetime as dt
 import hashlib
+import os
 import re
 import sys
 from pathlib import Path
@@ -60,8 +61,14 @@ def next_weekly() -> str:
 def setup_page(html: str, folders: list[Path]) -> str:
     """설치 페이지를 파일 하나로: 코드와 그림을 안에 넣는다. 하는 일은 올려 둔 페이지와 똑같다 (진짜 GitHub 창이 열리고 설정도 된다).
     넣은 코드만 돌게 하고(sha256), 연결할 수 있는 곳도 GitHub 와 Europe PMC 뿐인 것은 그대로 둔다."""
+    def find(name: str) -> Path:
+        return next(f / name for f in folders if (f / name).is_file())
+
     def read(name: str) -> str:
-        return next(f / name for f in folders if (f / name).is_file()).read_text(encoding="utf-8")
+        return find(name).read_text(encoding="utf-8")
+
+    def data(name: str, kind: str) -> str:
+        return f"data:image/{kind};base64," + base64.b64encode(find(name).read_bytes()).decode()
 
     def inside(tag: str, code: str) -> str:
         code = "\n" + code.replace("</script", "<\\/script")
@@ -69,7 +76,7 @@ def setup_page(html: str, folders: list[Path]) -> str:
         return f"<{tag}>{code}</{tag}>"
 
     marks: dict[str, list[str]] = {"script": [], "style": []}
-    picture = "data:image/svg+xml;base64," + base64.b64encode(read("setup/plane.svg").encode()).decode()
+    picture = data("setup/plane.svg", "svg+xml")
     html = re.sub(r'(?m)^<meta property="og:.*\n', "", html)
     html = html.replace('<link rel="stylesheet" href="setup/style.css">', inside("style", read("setup/style.css")))
     html = re.sub(r'<script src="([^"]+)"></script>', lambda m: inside("script", read(m[1]).replace("setup/plane.svg", picture)), html)
@@ -82,6 +89,7 @@ def main(language: str = "") -> None:
     config.set_language(ROOT / "config.toml")
     if language:
         lang.use(language)
+    os.environ.update(GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="OWNER/PaperDigest")     # 메일에 실제처럼 저장소로 가는 링크가 나오게
     out = ROOT / "preview" / language
     out.mkdir(parents=True, exist_ok=True)
     cfg, ints = sample_config(), sample_interests()

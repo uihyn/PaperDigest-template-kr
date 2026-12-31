@@ -8,21 +8,25 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import tomllib
 import unittest
 import urllib.parse
+from unittest import mock
 
-from paperdigest import config, europepmc, interests, mailer, periods, run, wake
+from paperdigest import config, europepmc, interests, lang, mailer, periods, render, run, version, wake
+from paperdigest.edit import COMMON_WORDS, InterestsDoc
 from paperdigest.store import DATA_BRANCH
 
 from helpers import FIXTURES, HANGUL, INTERESTS, ROOT, ENGLISH_INTERESTS
 from preview import setup_page
-from test_docs import EDITIONS, PAGE
+from test_docs import AHEAD, EDITIONS, GUIDE, PAGE
 
 SETUP = ROOT / "docs/setup"
-OURS = ("lib.js", "map.js", "scenes.js", "app.js")
+OURS = ("lib.js", "map.js", "about.js", "scenes.js", "app.js")
 NODE = shutil.which("node")
 
 ANSWER = """확인했습니다. 아래처럼 채웠습니다.
@@ -150,6 +154,11 @@ class ShellTest(unittest.TestCase):
             self.assertEqual(re.findall(r"<script(?![^>]*\bsrc=)|\son\w+=|<iframe", html), [])
             self.assertIn('name="referrer" content="no-referrer"', html)
 
+    def test_no_inline_styles(self):
+        """글 속의 style="…" 은 페이지를 지키는 규칙(CSP)이 막아 조용히 사라진다. 모습은 style.css 에만 적는다."""
+        for name in OURS:
+            self.assertNotRegex((SETUP / name).read_text(encoding="utf-8"), r"\sstyle=|setAttribute\(.style", name)
+
     def test_one_file(self):
         """열어 보라고 건네는 파일 하나(preview/setup.html): 빠진 조각이 없고, 안에 넣은 코드만 돌고, 연결할 수 있는 곳은 올려 둔 페이지와 같다."""
         for e, html in self.shells():
@@ -158,8 +167,8 @@ class ShellTest(unittest.TestCase):
             for tag in ("script", "style"):
                 inside = re.findall(rf"<{tag}>(.*?)</{tag}>", one, re.S)
                 self.assertEqual(rules[f"{tag}-src"].split(), [f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'" for s in inside])
-            self.assertEqual((len(re.findall("<script>", one)), rules["default-src"], rules["connect-src"]), (6, "'none'", "https://api.github.com https://www.ebi.ac.uk"))
-            self.assertEqual(re.findall(r'(?:src|href)=\\?"(?!data:|https:)[^"]+"|url\((?!["\']?data:)[^)]*\)', one), [])
+            self.assertEqual((len(re.findall("<script>", one)), rules["default-src"], rules["connect-src"]), (len(OURS) + 2, "'none'", "https://api.github.com https://www.ebi.ac.uk"))
+            self.assertEqual(re.findall(r'(?:src|href)=\\?"(?!data:|https:|mailto:|\$\{)[^"]+"|url\((?!["\']?data:|#|%23|\$\{)[^)]*\)', one), [])
 
     def test_language_and_template(self):
         for e, html in self.shells():
@@ -174,8 +183,8 @@ class ShellTest(unittest.TestCase):
 class TwoLanguagesTest(unittest.TestCase):
     def test_every_text_is_in_both_languages(self):
         """화면의 글은 모두 say("한국어", "English") 로 나란히. 영어로만 보이는 글은 say("", "English")."""
-        reads = {"lib.js": r"const SECTIONS = \{.*?\n\};|const (HEADING|CONDITION).*?\n|\^\(함께\|with\)\$",      # 관심사를 읽는 규칙은 두 말을 모두 알아듣는다
-                 "app.js": r"const PARTICLE = .*?\n"}                                                       # 줄을 바꿀 곳을 고르는 한국어 조사
+        reads = {"lib.js": r"const SECTIONS = \{.*?\n\};|const (HEADING|CONDITION|EVERY).*?\n|\^\(함께\|with\)\$|\[:시\]",      # 관심사와 설정을 읽는 규칙은 두 말을 모두 알아듣는다
+                 "map.js": r"const PARTICLE = .*?\n"}                                                       # 줄을 바꿀 곳을 고르는 한국어 조사
         for name in OURS:
             js, calls = code((SETUP / name).read_text(encoding="utf-8"))
             js = re.sub(reads.get(name, r"$^"), "", js, flags=re.S)
@@ -189,6 +198,25 @@ class TwoLanguagesTest(unittest.TestCase):
                     js = js.replace(args[0], "", 1)
                 left = [m for m in re.findall(r".*[ㄱ-ㅎㅏ-ㅣ가-힣].*", js) if HANGUL.search(re.sub(r"\[[ㄱ-힣-]+\]", "", m))]
                 self.assertEqual(left, [], "say(…) 밖의 한국어")
+
+
+class ColourTest(unittest.TestCase):
+    def test_colours_of_the_drawing(self):
+        """전체 구조 그림의 네 색: 서로 다르고, 그 위의 글과 그림이 또렷하다 (대비 4.5 이상). 고르는 둘은 함께 일하는 GitHub 의 색을 쓴다."""
+        def light(colour):
+            r, g, b = (c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in (int(colour[i:i + 2], 16) / 255 for i in (1, 3, 5)))
+            return .2126 * r + .7152 * g + .0722 * b
+        css = (SETUP / "style.css").read_text(encoding="utf-8")
+        colours = {}
+        for names, body in re.findall(r"(?m)^((?:\.at-\w+,? ?)+)\{([^}]*--on[^}]*)\}", css):
+            colours |= {name: dict(re.findall(r"--(\w+): (#\w{6})", body)) for name in re.findall(r"at-(\w+)", names)}
+        self.assertEqual(set(colours), {"interests", "github", "gmail", "inbox", "alarm", "ai"})
+        self.assertEqual((len({c["on"] for c in colours.values()}), colours["alarm"], colours["ai"]), (4, colours["github"], colours["github"]))
+        for name, c in colours.items():
+            for ink, ground in (("#ffffff", c["on"]), (c["pale"], c["dim"])):
+                self.assertGreaterEqual((light(ink) + .05) / (light(ground) + .05), 4.5, (name, ink, ground))
+        for before, after in (("interests", "github"), ("github", "gmail"), ("gmail", "inbox")):
+            self.assertEqual(colours[before]["to"], colours[after]["c"])                                       # 화살표는 다음 곳의 색으로 이어진다
 
 
 class SameNamesTest(unittest.TestCase):
@@ -214,14 +242,40 @@ class SameNamesTest(unittest.TestCase):
         names = re.findall(r'\["(\w+)", say\("(\S+?)", "(\S+?)"\), say\(', self.app[self.app.index("const MAILS ="):].split("\n")[0])
         self.assertEqual(names, [(kind, *periods.KIND_NAMES[kind]) for kind in config.SUGGESTED])
         for e in EDITIONS:
-            lines = re.findall(r"^(?:\[(\w+)\]|(max_papers) = 0 +#)", e.read("config.toml"), re.M)
+            lines = re.findall(r"^(?:\[(\w+)\]|(max_papers) = \d+ +#)", e.read("config.toml"), re.M)
             self.assertEqual([lines[i - 1][0] for i, (_, name) in enumerate(lines) if name], list(config.SUGGESTED))
 
+    def test_link_in_the_mails(self):
+        """메일 맨 아래의 '설정 바꾸기' 버튼이 여는 주소를 페이지가 알아듣고, 그 페이지는 안내(README)의 버튼이 여는 곳과 같은지."""
+        address = re.compile(re.search(r"= /(.*)/\.exec\(location\.hash\)", self.app)[1].replace(r"\/", "/"))
+        self.addCleanup(lang.use, lang.current())
+        for e in EDITIONS:
+            lang.use(("ko", "en")[e.side])
+            with mock.patch.dict(os.environ, GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="some-one/My.papers_2"):
+                page, _, rest = render.settings_url().partition("#")
+            self.assertEqual(address.fullmatch(f"#{rest}").group(1, 3), ("settings", "some-one/My.papers_2"))
+            self.assertTrue(f'<a href="{page}">' in e.read(GUIDE) and f"]({page}#settings)" in e.read(GUIDE), page)
+            for short in ("#settings", "#alarm"):
+                self.assertTrue(address.fullmatch(short))
+        for wrong in ("#settings/me", "#settings/me/papers/x", "#settings/me/<b>", "#intro"):
+            self.assertIsNone(address.fullmatch(wrong), wrong)
+
+    def test_times_in_the_requests(self):
+        """AI 에게 줄 글에 적힌 시각을 고른 시각으로 바꿔 주므로, 그 글에 바로 그 시각이 한 번 적혀 있어야 한다."""
+        found = re.findall(r'timed\((?:TEXT\.(\w+)|say\("([^"]+)", "([^"]+)"\)), say\("([^"]+)", "([^"]+)"\), AHEAD\.(\w+)\)', self.app)
+        self.assertEqual({early for *_, early in found}, {"gemini", "chatgpt"})                 # Claude 는 시각을 글이 아니라 칸에 넣는다
+        for name, *said, korean, english, early in found:
+            for e in EDITIONS:
+                text = json.loads(e.read("docs/requests.js").split("window.PD_TEXT = ", 1)[1].rstrip().rstrip(";"))[name] if name else said[e.side]
+                self.assertEqual(text.count((korean, english)[e.side]), 1, early)
+            minutes = 7 * 60 - AHEAD[early]
+            self.assertEqual((korean, english), (f"오전 {minutes // 60}시 {minutes % 60}분", f"{minutes // 60}:{minutes % 60:02} AM"))
+
     def test_secrets(self):
-        names = {"SMTP_USER", "SMTP_PASSWORD", "DIGEST_TO"}
-        self.assertEqual(set(mailer.Secrets("", "", []).missing()), names)
-        for name in names:
-            self.assertEqual(len(re.findall(rf"\b{name}\b", self.app)), 2, name)       # 자동으로 넣을 때와 직접 넣을 때
+        names = {"SMTP_USER": 2, "SMTP_PASSWORD": 2, "DIGEST_TO": 3}                    # 자동으로 넣을 때와 직접 넣을 때, 받는 주소는 나중에 바꿀 때도
+        self.assertEqual(set(mailer.Secrets("", "", []).missing()), set(names))
+        for name, times in names.items():
+            self.assertEqual(len(re.findall(rf"\b{name}\b", self.app)), times, name)
 
     def test_result_of_the_run(self):
         """'지금 보내기'가 남기는 결과(run.leave_result)의 이름을 그대로 읽고, 까닭마다 할 말이 있는지."""
@@ -232,6 +286,19 @@ class SameNamesTest(unittest.TestCase):
             self.assertIn(f"result.{word}", self.app)
         said = set(re.findall(r"^  (\w+): \[say\(", self.app[self.app.index("const TROUBLE"):], re.M))
         self.assertLessEqual({"login", "mail", "search", "key", "scope", "busy", "offline", "slow", "run"}, said)
+
+    def test_promises(self):
+        """안심하라고 적은 말(about.js)은 정말이어야 한다: 열쇠마다 할 수 있는 일과 기한, 알람이 쓰는 Google 의 기능. 바뀌면 그 말도 고친다."""
+        asked = {name: re.search(rf'name === "{name}"\) return ask\(.*?\);', self.app, re.S)[0] for name in ("key", "alarm")}
+        can = {name: (set(re.findall(r'(\w+): "write"', text)), re.search(r'expires_in: "(\w+)"', text)[1]) for name, text in asked.items()}
+        self.assertEqual(can, {"key": ({"contents", "secrets", "actions", "workflows"}, "1"), "alarm": ({"actions"}, "none")})
+        for e in EDITIONS:
+            self.assertEqual(set(re.findall(r"^(?!\s*(?://|\*|/\*)).*?\b([A-Z]\w*App)\.", e.read("tools/morning-alarm.gs"), re.M)), {"ScriptApp", "UrlFetchApp"})        # Gmail, Drive 는 쓰지 않는다
+        about = (SETUP / "about.js").read_text(encoding="utf-8")
+        sheets = set(re.findall(r"^  (\w+): \{", about[about.index("const SHEETS"):], re.M))
+        used = set(re.findall(r'\bsafe: "(\w+)"|\btrust\("(\w+)"\)|\bexplain\(say\([^)]*\), "(\w+)"\)', self.app))
+        used = {name for found in used for name in found if name}
+        self.assertEqual(sheets, used)
 
     def test_secrets_are_not_kept(self):
         """열쇠와 앱 비밀번호는 창을 닫으면 사라지는 secret 에만 있고, 이 탭에 적어 두는 답(a)에는 자리가 없다."""
@@ -276,6 +343,24 @@ class NodeTest(unittest.TestCase):
                 self.assertFalse(got["read"]["blank"])
                 self.assertEqual((got["blank"], got["none"]), (True, blank))
 
+    def test_form_for_several_topics(self):
+        """연구 주제가 여럿이면 주제마다 테마 하나. 첫 주제의 연구 설명이 다른 주제의 AI 평가 기준에 섞이지 않는다."""
+        topics = [{"name": "미토파지", "research": "- 미토파지를 본다.", "keywords": ["mitophagy"], "authors": ["Richard J. Youle"]},
+                  {"name": "Lysosome", "research": "", "keywords": ["lysosome", "TFEB"], "authors": []},
+                  {"name": "노화", "research": "# 예쁜꼬마선충의\n수명", "keywords": [], "authors": ["Cynthia Kenyon"]}]
+        for form in ("관심사-빈칸.md", "interests-blank.md"):
+            blank = (FIXTURES / form).read_text(encoding="utf-8")
+            for many in (2, 3):
+                with self.subTest(form=form, many=many):
+                    got = node("const text = PD.fillForm(data.form, { research: 'x', themes: data.themes }); return { text, read: PD.readInterests(text) };", {"form": blank, "themes": topics[:many]})
+                    parsed = interests.parse(got["text"])
+                    self.assertEqual((parsed.themed, parsed.warnings), (True, []))
+                    self.assertEqual([(p.name, p.summary, p.topics, [k.terms for k in p.keywords], [a.name for a in p.authors]) for p in parsed.profiles],
+                                     [("미토파지", "미토파지를 본다.", [], [["mitophagy"]], ["Richard J. Youle"]), ("Lysosome", "", ["Lysosome"], [["lysosome"], ["TFEB"]], []),
+                                      ("노화", "예쁜꼬마선충의\n수명", [], [], ["Cynthia Kenyon"])][:many])
+                    self.assertEqual((got["read"]["ok"], got["read"]["themes"], got["read"]["counts"]["themes"]), (True, [t["name"] for t in topics[:many]], many))
+            self.assertEqual(node("return PD.fillForm(data, { keywords: ['a'], themes: [] }) === PD.fillForm(data, { keywords: ['a'], themes: [{ name: 'x' }] });", blank), True)      # 하나면 나누지 않는다
+
     def test_answer_of_the_ai(self):
         """설명이 앞뒤에 붙은 답에서 파일만 고르고, 프로그램이 읽지 못할 줄은 뺀다."""
         plain = ANSWER[ANSWER.index("# 내"):ANSWER.index("```\n더")]
@@ -284,7 +369,7 @@ class NodeTest(unittest.TestCase):
             [p] = interests.parse(got["text"]).profiles
             self.assertEqual([k.terms for k in p.keywords], [["mitophagy", "mitochondrial autophagy"], ["PINK1", "Parkin"], ["OPTN", "NDP52"]])
             self.assertEqual([a.name for a in p.authors], ["Richard J. Youle"])
-            self.assertEqual((got["read"]["ok"], got["read"]["counts"]), (True, {"keywords": 3, "authors": 1}))
+            self.assertEqual((got["read"]["ok"], got["read"]["counts"]), (True, {"themes": 0, "keywords": 3, "authors": 1}))
             self.assertNotIn("더 고칠 것", got["text"])
         self.assertEqual(node("return PD.tidyAnswer(data);", "키워드를 더 알려 주시면 채워 드릴게요."), "")
 
@@ -292,7 +377,7 @@ class NodeTest(unittest.TestCase):
         for path in (INTERESTS, ENGLISH_INTERESTS):
             text = path.read_text(encoding="utf-8")
             read, parsed = node("return PD.readInterests(data);", text), interests.parse(text)
-            self.assertEqual(read["counts"], {"keywords": sum(len(p.keywords) for p in parsed.profiles), "authors": sum(len(p.authors) for p in parsed.profiles)})
+            self.assertEqual(read["counts"], {"themes": 0, "keywords": sum(len(p.keywords) for p in parsed.profiles), "authors": sum(len(p.authors) for p in parsed.profiles)})
             self.assertEqual((read["ok"], read["blank"]), (True, False))
         names = [(kind, n) for kind, all_names in interests._SECTIONS.items() if kind != "queries" for n in all_names]
         got = node("return data.map(([, n]) => { const r = PD.readInterests(`## ${n}\\n- Some Word`); return Object.keys(r).find((k) => k === 'summary' ? r[k] : Array.isArray(r[k]) && k !== 'themes' && r[k].length); });", names)
@@ -300,8 +385,11 @@ class NodeTest(unittest.TestCase):
 
     def test_most_papers(self):
         """설정 파일에서 최대 논문 수만 바꾸고 나머지는 글자 하나 건드리지 않는다. 그 줄이 없는 예전 파일이면 손대지 않는다."""
+        self.addCleanup(lang.use, lang.current())                       # 영어판 설정을 읽으면 말도 바뀐다
         for e in EDITIONS:
-            text, most = e.read("config.toml"), {"daily": 7, "weekly": 0, "monthly": 100, "quarterly": 12}
+            most = {"daily": 7, "weekly": 0, "monthly": 100, "quarterly": 12}
+            text = node("return PD.setMost(data, { daily: 0, weekly: 0, monthly: 0, quarterly: 0 });", e.read("config.toml"))
+            self.assertEqual(node("return [PD.readMost(data.text), PD.readMost(PD.setMost(data.text, data.most))];", {"text": text, "most": most}), [dict.fromkeys(most, 0), most])
             got = node("const text = PD.setMost(data.text, data.most); return [text, PD.setMost(text, data.most), PD.setMost(data.text, { ...data.most, daily: 0, monthly: 0, quarterly: 0 })];", {"text": text, "most": most})
             cfg = config.parse(got[0])
             self.assertEqual({kind: cfg.period(kind).max_papers for kind in most}, most)
@@ -313,7 +401,156 @@ class NodeTest(unittest.TestCase):
         odd = '[daily]\r\nmax_papers="15"\r\n[weekly]\r\n  max_papers = 5 # 다섯\r\n[review]\r\nmax_papers = 9\r\n'
         self.assertEqual(node('return PD.setMost(data, { daily: 8, weekly: 100 });', odd),
                          '[daily]\r\nmax_papers=8\r\n[weekly]\r\n  max_papers = 100 # 다섯\r\n[review]\r\nmax_papers = 9\r\n')
-        self.assertIsNone(node("return PD.setMost(data, PD.SUGGESTED);", re.sub(r"(?m)^max_papers.*\n", "", EDITIONS[0].read("config.toml"), count=1)))
+        self.assertEqual(node("return [PD.setMost(data, PD.SUGGESTED), PD.readMost(data)];", re.sub(r"(?m)^max_papers.*\n", "", EDITIONS[0].read("config.toml"), count=1)), [None, None])
+
+    def test_mail_time(self):
+        """받는 시각을 바꾼 설정 파일을 프로그램이 그 시각으로 읽고, 나머지는 글자 하나 바뀌지 않는다."""
+        self.addCleanup(lang.use, lang.current())                       # 영어판 설정을 읽으면 말도 바뀐다
+        hours = [f"{h:02}:00" for h in range(5, 22)]
+        for e in EDITIONS:
+            text = node("return PD.setTime(data, '07:00');", e.read("config.toml"))              # 사람마다 다른 시각에서 시작해도
+            for hour, (new, read, back) in zip(hours, node("return data.hours.map((h) => { const x = PD.setTime(data.text, h); return [x, PD.readTime(x), PD.setTime(x, '07:00')]; });", {"text": text, "hours": hours}), strict=True):
+                with self.subTest(lang=e.side, hour=hour):
+                    self.assertEqual((read, back), (hour, text))
+                    self.assertEqual(config.parse(new).send_time.strftime("%H:%M"), hour)
+                    self.assertGreater(tomllib.loads(new)["review"]["wait_until"], hour)         # 예전에 본떠 간 프로그램은 이것이 아니면 멈춘다
+                    changed = [(a.split("=")[0].strip(), a[a.index("#"):] == b[b.index("#"):]) for a, b in zip(text.splitlines(), new.splitlines(), strict=True) if a != b]
+                    self.assertEqual(changed, [(name, True) for name in (["send_time"] if hour != "07:00" else []) + (["wait_until"] if hour >= "18" else [])])       # 설명은 그대로
+        read = ['send_time = "9:30"', "send_time='21:05' # 밤", 'send_time = "6시 45분"', '# send_time = "08:00"', '[daily]\nsend_time = "08:00"', ""]
+        self.assertEqual(node("return data.map(PD.readTime);", read), ["09:30", "21:05", "06:45", "07:00", "07:00", "07:00"])
+        bare = node("return data.map((x) => PD.setTime(x, '20:00'));", ["", "# 설정\n\n[daily]\nenabled = true\n", 'language = "en"\n[review]\nwait_until = "12:00"\n'])
+        for text in bare:                                                                      # 줄이 없는 파일에도
+            self.assertEqual(config.parse(text).send_time.hour, 20, text)
+
+    def test_clock(self):
+        """고른 시각과 그 몇 분 전을 읽는 말. 알람은 프로그램이 기다려 주는 만큼만 먼저 울린다."""
+        korean, english = (node(f"PD.english = {flag}; return data.map(([time, early]) => PD.clock(time, early).words.replace(/\\u00a0/g, ' '));", [["07:00", 0], ["12:00", 0], ["12:00", 30], ["20:00", 103], ["00:10", 15]])
+                           for flag in ("false", "true"))
+        self.assertEqual(korean, ["오전 7시", "낮 12시", "오전 11시 30분", "오후 6시 17분", "오후 11시 55분"])
+        self.assertEqual(english, ["7 AM", "noon", "11:30 AM", "6:17 PM", "11:55 PM"])
+        for hour in range(5, 22):
+            ring, about = node("return PD.ring(data);", f"{hour:02}:00"), dt.timedelta(minutes=15)                # Apps Script 는 정한 시각의 앞뒤 15분 안에 울린다
+            before = dt.timedelta(hours=hour) - dt.timedelta(hours=ring["MORNING_HOUR"], minutes=ring["MORNING_MINUTE"])
+            self.assertLessEqual(about, before)
+            self.assertLessEqual(before + about, run.MAX_WAIT)
+
+    def test_version_line(self):
+        """페이지 맨 아래의 버전과 연락처는 메일의 것과 같은 말이다."""
+        self.addCleanup(lang.use, lang.current())
+        files = [str(SETUP / name) for name in ("lib.js", "map.js", "about.js")]
+        for language in ("ko", "en"):
+            line = node("""globalThis.window = globalThis;
+                globalThis.document = { documentElement: { lang: data.language, dataset: { template: "a/b" } } };
+                for (const name of data.files) { delete require.cache[require.resolve(name)]; require(name); }
+                return globalThis.PD.made(data);""", {"language": language, "files": files, "version": version.VERSION, "contact": version.CONTACT})
+            lang.use(language)
+            self.assertEqual(re.sub(r"<[^>]+>", "", line), render.made_by())
+            self.assertIn(f'href="mailto:{version.CONTACT}?', line)
+
+    def drawn(self, script, language="ko"):
+        """전체 구조 그림(map.js)을 읽은 node 에서 script 의 결과. 문서는 표시를 옮기는 데 필요한 만큼만 흉내 낸다. see(그림) 은 표시와 글, 몇 번 그렸는지."""
+        return node("""globalThis.window = globalThis;
+            const part = ([, names, n, inside]) => { const marks = new Set(), em = inside.includes("<em>") ? { textContent: "" } : null, here = {};
+              return { dataset: { part: n }, name: /at-(\\w+)/.exec(names)[1], marks, em, here, classList: { toggle: (mark, on) => on ? marks.add(mark) : marks.delete(mark) }, setAttribute: (k, v) => { here[k] = v; }, removeAttribute: (k) => { delete here[k]; }, querySelector: () => em }; };
+            globalThis.document = { documentElement: { lang: data.language, dataset: {} }, createElement: () => ({ dataset: {}, times: 0, set innerHTML(html) { this.html = html; this.times++; this.parts = [...html.matchAll(/<li class="([^"]*)" data-part="(\\d)">(.*?)<\\/li>/gs)].map(part); }, querySelectorAll() { return this.parts; }, querySelector: () => ({ addEventListener() {} }) }) };
+            for (const name of data.files) { delete require.cache[require.resolve(name)]; require(name); }
+            const map = globalThis.PD.map, see = (box) => ({ state: box.dataset.state, times: box.times, parts: box.parts.map((p) => [p.name, [...p.marks].sort().join(" "), p.here["aria-current"] || "", p.em?.textContent]) });
+            """ + script, {"language": language, "files": [str(SETUP / name) for name in ("lib.js", "map.js")]})
+
+    def test_marks_on_the_drawing(self):
+        """끝난 곳부터 차례로 켜지고 지금 하는 곳은 하나다. 꼭 하는 넷이 끝나야 다 이어진 것이고, 그림은 한 번만 그린다."""
+        first, almost, extra, again, strip, opened = self.drawn("""const big = map.big(), mini = map.mini(() => {}), out = [];
+            for (const [now, far] of [[1, 1], [3, 3], [4, 4], [0, 6]]) { map.show(now, (n) => n < far, ["mitophagy", "me/PaperDigest", "bot", "7시", "6시 45분", "Claude"]); out.push(see(big)); }
+            return [...out, see(mini), see(map.whole())];""")
+        names = ["interests", "github", "gmail", "inbox", "alarm", "ai"]
+        self.assertEqual((first["state"], first["parts"]), ("before", [["interests", "done", "", "mitophagy"], ["github", "now", "step", "설정 약 3분"], ["gmail", "", "", "설정 약 3분"],
+                                                                      ["inbox", "", "", "설정 약 5분"], ["alarm", "", "", "설정 약 5분"], ["ai", "", "", "설정 약 10분"]]))
+        self.assertEqual((almost["state"], [mark for _, mark, *_ in almost["parts"]]), ("before", ["done"] * 3 + ["now", "", ""]))
+        self.assertEqual((extra["state"], [mark for _, mark, *_ in extra["parts"]]), ("after", ["done"] * 4 + ["now", ""]))
+        self.assertEqual(again["parts"][0], ["interests", "done now", "step", "mitophagy"])                  # 고치러 다시 온 곳에는 지금 값이 보인다
+        self.assertEqual([(box["state"], [name for name, *_ in box["parts"]], [mark for _, mark, *_ in box["parts"]]) for box in (strip, opened)], [("after", names, ["done now"] + ["done"] * 5)] * 2)
+        self.assertEqual([box["times"] for box in (first, almost, extra, again, strip, opened)], [1] * 6)
+
+    def test_order_of_the_drawing(self):
+        """꼭 하는 넷에만 번호가 있고, 고르는 둘은 '선택' 아래에 따로 있다. 첫 화면은 내가 한 번 하는 일과 저절로 되는 일을 나눈다."""
+        for language, once, daily, optional in (("ko", "처음 한 번", "그다음은 날마다 저절로", "(선택)"), ("en", "Once, at the start", "Then every day, by itself", "(optional)")):
+            with self.subTest(lang=language):
+                plain, whole = self.drawn("return [map.plain(), map.whole().html];", language)
+                order = rf"({re.escape(once)}|{re.escape(daily)}|{re.escape(optional)}|(?<=part at-)\w+)"
+                self.assertEqual(re.findall(order, plain), [once, "interests", daily, "github", "gmail", "inbox", optional, "alarm", "ai"])
+                self.assertEqual(re.findall(rf'({re.escape(optional)}|(?<=class="no">)\d|(?<=part at-)\w+)', whole), ["interests", "1", "github", "2", "gmail", "3", "inbox", "4", optional, "alarm", "ai"])
+
+    def test_changes_interests_like_the_program(self):
+        """설정 바꾸기에서 낱말과 연구자를 더하고 뺀 관심사는, 메일 창구(edit.py)가 고친 것과 글자 하나 다르지 않다."""
+        themed = "# 내 관심사\n\n## 연구 요약\n예쁜꼬마선충을 연구한다.\n\n# 테마: 노화\n\n## 키워드\n- lifespan\n- daf-2, insulin signaling\n\n## 주목 저자\n> 이름을 적습니다\n- \n\n# 테마: 신경 퇴행\n<!--\n## 키워드\n- 예시\n-->\n## 키워드\n* tau (함께: neuron)\n"
+        texts = [p.read_text(encoding="utf-8") for p in (INTERESTS, ENGLISH_INTERESTS, *(FIXTURES / name for name in ("관심사-빈칸.md", "interests-blank.md")))] + [themed, themed.rstrip("\n")]
+        new = {"keywords": ["zyxin, zyx-1", "새 낱말 (함께: neuron)"], "authors": ["Zyx Q. Newperson"]}
+        for text in texts:
+            regions = node("return PD.listsOf(data);", text)
+            lists = {name: got for name, got in InterestsDoc(text).overview() if name or got.get("keywords") or got.get("authors") or len(regions) == 1}
+            self.assertEqual({r["name"]: (r["keywords"], r["authors"]) for r in regions}, {name: (got.get("keywords", []), got.get("authors", [])) for name, got in lists.items()})
+            for region in regions:
+                for kind, add in new.items():
+                    for drop in ([], region[kind][:1], region[kind][-1:], region[kind]):
+                        for adds in (add, []):
+                            doc, theme = InterestsDoc(text), region["name"] or ("공통" if len(regions) > 1 else None)
+                            doc.add(kind, adds, theme)
+                            doc.remove(drop, kind, theme)
+                            got = node("return PD.changeList(data.text, data.name, data.kind, data.add, data.drop);", {"text": text, "name": region["name"], "kind": kind, "add": adds, "drop": drop})
+                            self.assertEqual(got, doc.text, (region["name"], kind, adds, drop))
+        self.assertEqual(node("return PD.changeList(data, '없는 테마', 'keywords', ['x'], []);", themed), themed)                 # 그사이 사라진 테마
+
+    THEMED = "# 내 관심사\n\n## 제외어\n- cancer\n\n# 테마: 노화\n\n## 키워드\n- lifespan\n\n\n# Theme: 'C. elegans' ##\n\n## 키워드\n- tau\n\n## 받을 메일\n- 주간\n"
+
+    def test_adds_a_topic(self):
+        """주제를 더해도 이제까지의 관심사는 이름만 붙고 그대로 남는다. 새 주제의 낱말과 섞이지 않는다."""
+        new = {"first": "지금 연구", "name": "리소좀", "research": "리소좀을 본다.", "keywords": ["lysosome", "TFEB (함께: lysosome)"], "authors": []}
+        texts = [p.read_text(encoding="utf-8") for p in (INTERESTS, ENGLISH_INTERESTS)] + [self.THEMED, self.THEMED.rstrip("\n") + "\n\n\n", "## 메모\n- 읽지 않음\n\n## Keywords\n- a, b\n\n## Mails\n- weekly"]
+        bare = lambda p: {**vars(p), "name": "", **{kind: [{**vars(x), "line": 0} for x in getattr(p, kind)] for kind in ("keywords", "authors", "exclude")}}
+        for text in texts:
+            before, got = interests.parse(text), node("return PD.addTheme(data.text, data);", {"text": text, **new})
+            after = interests.parse(got)
+            self.assertEqual([p.name for p in after.profiles], ([p.name for p in before.profiles] if before.themed else ["지금 연구"]) + ["리소좀"])
+            self.assertEqual([bare(p) for p in after.profiles[:-1]], [bare(p) for p in before.profiles])
+            added = after.profiles[-1]
+            common = ["cancer"] if before.themed else []
+            self.assertEqual((added.summary, added.topics, [k.terms for k in added.keywords], added.keywords[1].context, added.authors, [t for x in added.exclude for t in x.terms], added.mails),
+                             ("리소좀을 본다.", [], [["lysosome"], ["TFEB"]], ["lysosome"], [], common, set(interests.MAIL_KINDS)))
+            self.assertTrue(got.endswith("\n") and not got.endswith("\n\n"))
+            doc = InterestsDoc(got)                                      # 새 주제도 메일로 고칠 수 있다
+            doc.add("authors", ["Zyx Q. Newperson"], "리소좀")
+            self.assertEqual([a.name for a in interests.parse(doc.text).profiles[-1].authors], ["Zyx Q. Newperson"])
+
+    def test_renames_and_removes_topics(self):
+        change = lambda text, names: node("return PD.changeThemes(data.text, data.names);", {"text": text, "names": names})
+        self.assertEqual(node("return PD.listsOf(data).map((r) => r.name);", self.THEMED), ["노화", "C. elegans"])
+        self.assertEqual(change(self.THEMED, {}), self.THEMED)
+        self.assertEqual(change(self.THEMED, {"노화": "수명", "C. elegans": "C. elegans"}), self.THEMED.replace("# 테마: 노화", "# 테마: 수명"))
+        both = interests.parse(change(self.THEMED, {"노화": "C. elegans", "C. elegans": "노화"}))               # 서로 바꿔도 된다
+        self.assertEqual([(p.name, [k.terms for k in p.keywords]) for p in both.profiles], [("C. elegans", [["lifespan"]]), ("노화", [["tau"]])])
+        for gone, left, word in (("노화", "C. elegans", "tau"), ("C. elegans", "노화", "lifespan")):
+            [p] = interests.parse(change(self.THEMED, {gone: None})).profiles
+            self.assertEqual((p.name, [k.terms for k in p.keywords], [x.terms for x in p.exclude]), (left, [[word]], [["cancer"]]))
+
+    def test_names_of_topics(self):
+        """프로그램이 받지 않을 이름은 페이지가 먼저 알려 준다."""
+        for names in (["노화", "리소좀"], ["노화", "노 화"], ["PINK1", "pink-1"], ["노화", "``"], ["C++", "C"], ["노화", "' '"]):
+            with self.subTest(names=names):
+                text = "".join(f"# 테마: {n}\n## 키워드\n- word\n" for n in names)
+                try:
+                    fine = bool(interests.parse(text))
+                except interests.InterestsError:
+                    fine = False
+                got = node("return [PD.wrongName(data.names.map(PD.cleanName)), PD.readInterests(data.text).ok];", {"names": names, "text": text})
+                self.assertEqual(got[1], fine)
+                if not fine:
+                    self.assertIsNotNone(got[0])
+        self.assertEqual(node("return data.map((n) => PD.wrongName(['노화', n])?.why);", [*COMMON_WORDS, "노 화", "", " . "]), ["all"] * len(COMMON_WORDS) + ["same", "empty", "empty"])
+        self.assertIsNone(node("return PD.wrongName(['노화', 'C. elegans', 'C++']);"))
+        for name in ('# "미토 `파지`" ', "'Parkinson's'", "<!-- a", "piRNA 경로 ##"):
+            clean = node("return PD.cleanName(data);", name)
+            [p] = interests.parse(f"# 테마: {clean}\n## 키워드\n- word\n").profiles
+            self.assertEqual(p.name, clean)
 
     def test_searches_like_the_program(self):
         terms = ["mitophagy", "PINK1", "C. elegans", "autophag*", "stress granule*", 'the "P body"', "kinesis", "α-synuclein"]
@@ -367,12 +604,18 @@ class NodeTest(unittest.TestCase):
         self.assertEqual((got["good"], got["bad"], got["none"]), ({"problems": []}, {"problems": ["run"]}, "scope"))
         self.assertEqual(got["pushed"], {"problems": ["cancelled"]})                # 알람이 깨운 실행에 밀려난 것은 고장이 아니다
 
+    def test_look_like_a_stranger(self):
+        """맨 아래의 말을 하기 전에, 열쇠 없이 저장소가 열리는지 본다. 알 수 없으면(연결 안 됨, 너무 자주 물음) 그렇다고 한다."""
+        got = node("""const asked = [], look = (status) => PD.isOpen("me/papers", async (url, options) => { asked.push([url, options.headers]); if (!status) throw new TypeError("offline"); return { ok: status === 200, status }; });
+            return { seen: [await look(200), await look(404), await look(403), await look(0)], asked: asked[0] };""")
+        self.assertEqual(got, {"seen": [True, False, None, None], "asked": ["https://api.github.com/repos/me/papers", None]})
+
     def test_alarm_script(self):
         """칸을 채운 알람 글을 가짜 Google Apps Script 에서 실행해 본다: 매일 한 번 울리게 맞추고, 지금 한 번 깨운다."""
         for e in EDITIONS:
-            for zone in ("", "Europe/London"):
+            for zone, time in (("", "07:00"), ("Europe/London", "20:00")):
                 with self.subTest(lang=e.side, zone=zone):
-                    got = node("""const text = PD.fillAlarm(data.script, { REPO: "me/papers", TOKEN: "github_pat_ALARM", TIMEZONE: data.zone });
+                    got = node("""const text = PD.fillAlarm(data.script, { REPO: "me/papers", TOKEN: "github_pat_ALARM", TIMEZONE: data.zone }, data.time);
                         const run = (status) => {
                           const triggers = ["old"], sent = [], chain = (t) => new Proxy({}, { get: (_, name) => (value) => { if (name === "create") triggers.push(t); else t[name] = value ?? true; return chain(t); } });
                           const google = {
@@ -382,8 +625,8 @@ class NodeTest(unittest.TestCase):
                           try { require("vm").runInNewContext(`${text}\nmyFunction();`, google); } catch (x) { error = x.message; }
                           return { triggers, sent, error };
                         };
-                        return { ok: run(204), bad: run(401) };""", {"script": e.read("tools/morning-alarm.gs"), "zone": zone})
-                    rings = dt.datetime.combine(dt.date(2026, 1, 1), config.Config().send_time) - dt.timedelta(minutes=15)
+                        return { ok: run(204), bad: run(401) };""", {"script": e.read("tools/morning-alarm.gs"), "zone": zone, "time": time})
+                    rings = dt.datetime.combine(dt.date(2026, 1, 1), dt.time.fromisoformat(time)) - dt.timedelta(minutes=15)
                     [trigger], [sent] = got["ok"]["triggers"], got["ok"]["sent"]         # 전에 맞춘 알람은 지우고 하나만
                     self.assertEqual(trigger, {"name": "morning", "timeBased": True, "atHour": rings.hour, "nearMinute": rings.minute, "everyDays": 1,
                                                "inTimezone": zone or ("Asia/Seoul", "America/New_York")[e.side]})
