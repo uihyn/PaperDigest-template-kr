@@ -61,6 +61,8 @@
   3. 무료 채팅: 요약 없이 나간 메일의 첨부 파일 `papers-for-ai-….txt` 를 올려 답을 받고, `메일용으로 줘` 로 받은 JSON 을 GitHub 화면에 붙여 넣음.
 - `paperdigest/review.py`: 위의 명령과, 원격 갈래의 `review/*.json` 을 기록으로 옮기고 다 옮긴 갈래와 main 의 파일을 지우는 일 (`import_reviews`, `clean_up`).
   작업 갈래의 것은 엄격히 검사해(`validate`) 고칠 점이 있으면 갈래에 두고, main 의 답은 너그럽게 읽음(`answer.py`).
+  AI 의 안전장치가 글을 멈춘 논문은 그 칸만 `{"skip": true}` 로 건너뛰고(`skipped`) 나머지를 받음. 멈춘 글을 다시 쓰게 하는 길은 만들지 않음.
+  Claude 작업의 모델은 Opus 5 로 안내함 (Opus 5.5·5.6 은 생물학 안전장치가 평범한 논문의 요약도 멈출 때가 있음, 2027-01-01).
   일일(`daily-<날짜>`)은 4점 이상과 주목 저자의 논문을 최대 `summaries` 편(`max_papers` 를 넘지 않게) 요약하고, 정기 메일은 꼭 볼 논문만 (`picks_of`).
 - `paperdigest/themes.py`: 관심사를 여러 테마로 나누거나 테마 이름을 바꿔도 지난 기록이 이어지게 함 (`follow`). 실행할 때마다 테마 이름이 지난번(`state.json` 의 `themes`)과 같은지 보고, 달라졌으면 지난 100일의 논문에 새 이름을 붙이고 AI 의 점수·요약과 보낸 기록을 함께 옮김. 이미 보낸 메일을 새 이름으로 다시 보내지 않음.
 - `paperdigest/version.py`: 메일과 설치 페이지의 맨 아래에 작게 보이는 버전(프로그램을 마지막으로 고친 날)과 제작자 연락처 (사용자 요청, 2026-12-31). 날짜와 지문(`CODE`)은 손으로 고치지 않음: `paperdigest/` 나 `docs/setup/` 을 고친 뒤 `python3 tests/test_docs.py --write` 를 실행하면 오늘 날짜로 바뀌고, 잊으면 `tests/test_docs.py` 가 알려 줌.
