@@ -722,7 +722,7 @@ const screens = {
 
   "papers-0"() {
     if (a.hub ? !a.most : !limited()) { a.most = { ...PD.SUGGESTED }; keep(); }
-    const rows = h("ul", { className: "most" }, MAILS.map(mostRow)), byHand = () => go("papers-1");
+    const rows = h("ul", { className: "most" }, MAILS.filter(([id]) => id in a.most).map(mostRow)), byHand = () => go("papers-1");
     const save = () => {
       if (!able() && (a.hub || limited() || chosen(a.papers))) byHand();
       else if (!able()) { a.papers = "no"; keep(); go(rest()); }                                  // 모두 껐다: 처음 그대로라 고칠 것이 없다
@@ -1027,7 +1027,8 @@ const later1 = () => link(say("나중에 할래요", "I will do it later"), () =
 /* ---------------------------------------------------------------- 최대 논문 수 고르기 (a.most: 메일마다 1~100, 0 은 제한 없음) */
 
 /** 메일마다: [config.toml 의 칸, 이름, 이름 아래에 적을 것] */
-const MAILS = [["daily", say("일일", "Daily"), say("매일 · ", "")], ["weekly", say("주간", "Weekly"), say("월요일 · ", "")], ["monthly", say("월간", "Monthly"), say("매달 1일 · ", "")], ["quarterly", say("분기", "Quarterly"), say("석 달마다 · ", "")]];
+const MAILS = [["daily", say("일일", "Daily"), say("매일 · ", "")], ["weekly", say("주간", "Weekly"), say("월요일 · ", "")], ["monthly", say("월간", "Monthly"), say("매달 1일 · ", "")], ["quarterly", say("분기", "Quarterly"), say("석 달마다 · ", "")],
+  ["halfyearly", say("반기", "Half-yearly"), say("반년마다 · ", "")], ["yearly", say("연간", "Yearly"), say("해마다 · ", "")]];
 const limited = () => Boolean(a.most) && Object.values(a.most).some(Boolean);
 const able = () => Boolean(secret.key) && !a.byHand;              // 열쇠로 대신 저장할 수 있는지. 새로 고쳐 열쇠가 사라졌으면 직접 바꾼다
 const mostOf = (most) => MAILS.filter(([id]) => most[id]).map(([id, name]) => say(`${name} ${most[id]}편`, `${name.toLowerCase()} ${most[id]}`)).join(", ");

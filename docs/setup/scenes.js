@@ -33,7 +33,7 @@ const keyPage = (allowed) => ({
 const limits = (most) => {
   const numbers = Object.values(most).map((n) => `{${n}}`).join(" ");
   return editor("config.toml", Object.entries(most).flatMap(([kind, n]) => [`[${kind}]`, `max_papers = ${n}`]),
-                [say(`{max_papers} 네 곳에 위에서부터 ${numbers} 적기`, `In the four {max_papers} lines, from the top, type ${numbers}`)]);
+                [say(`{max_papers} 줄마다 위에서부터 ${numbers} 적기`, `In the {max_papers} lines, from the top, type ${numbers}`)]);
 };
 
 /** 설정 파일의 받는 시각을 직접 바꾸는 화면. 저녁이면 정기 메일이 AI 를 기다리는 시각도 그보다 늦게 (예전 프로그램은 아니면 멈춘다). */

@@ -250,17 +250,17 @@ const EVENING = "23:00";
 
 /* ---------------------------------------------------------------- 메일마다 한 통의 최대 논문 수 (config.toml 의 max_papers, paperdigest/config.py) */
 
-PD.SUGGESTED = { daily: 15, weekly: 5, monthly: 10, quarterly: 10 };     // 정하려는 사람에게 권하는 수 (config.py 의 SUGGESTED 와 같음). 처음에는 0, 제한이 없다
+PD.SUGGESTED = { daily: 15, weekly: 5, monthly: 10, quarterly: 10, halfyearly: 15, yearly: 20 };     // 정하려는 사람에게 권하는 수 (config.py 의 SUGGESTED 와 같음). 처음에는 0, 제한이 없다
 
-/** 지금 정해 둔 수: { daily: 15, … } (0 은 제한 없음). 그 줄이 없는 예전 파일이면 null. */
+/** 지금 정해 둔 수: { daily: 15, … } (0 은 제한 없음). 파일에 그 줄이 있는 메일만 담는다 (반기·연간이 생기기 전에 만든 저장소에는 넷뿐이다). 한 줄도 없으면 null. */
 PD.readMost = function (text) {
-  const all = Object.keys(PD.SUGGESTED).map((kind) => [kind, setting(text, kind, "max_papers")]);
-  return all.some(([, n]) => n === null) ? null : Object.fromEntries(all.map(([kind, n]) => [kind, parseInt(n, 10) || 0]));
+  const all = Object.keys(PD.SUGGESTED).map((kind) => [kind, setting(text, kind, "max_papers")]).filter(([, n]) => n !== null);
+  return all.length ? Object.fromEntries(all.map(([kind, n]) => [kind, parseInt(n, 10) || 0])) : null;
 };
 
-/** 설정 파일의 max_papers 를 most({ daily: 15, … }) 로 바꾼 글. 숫자만 바꾸고 옆의 설명은 제자리에 둔다. 그 줄이 없는 예전 파일이면 null. */
+/** 설정 파일의 max_papers 를 most({ daily: 15, … }) 로 바꾼 글. 숫자만 바꾸고 옆의 설명은 제자리에 둔다. 파일에 없는 메일은 건너뛰고, 한 줄도 없으면 null. */
 PD.setMost = function (text, most) {
-  const left = new Set(Object.keys(most));
+  const left = new Set(Object.keys(most)), all = left.size;
   let kind = "";
   const lines = text.split("\n").map((line) => {
     kind = /^\s*\[\s*(\w+)\s*\]/.exec(line)?.[1] || kind;
@@ -270,7 +270,7 @@ PD.setMost = function (text, most) {
     const [, before, old, gap, note] = m, now = String(most[kind]);
     return before + now + (note ? " ".repeat(Math.max(1, old.length + gap.length - now.length)) + note : gap);
   });
-  return left.size ? null : lines.join("\n");
+  return left.size < all ? lines.join("\n") : null;
 };
 
 /* ---------------------------------------------------------------- 비밀값 잠그기 (libsodium 의 sealed box) */
