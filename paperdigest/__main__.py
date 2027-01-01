@@ -447,8 +447,9 @@ def cmd_review(repo: Path, sub: str, period_id: str | None) -> int:
         print(say(f"# {period.name} 메일 {period.id} · {period.range_label} · 받는 날 {show_date(period.send_date)}",
                   f"# {period.name} mail {period.id} · {period.range_label} · due {show_date(period.send_date)}"))
         print(say(f"틀을 만들었습니다: {path.relative_to(repo)}", f"Made the template: {path.relative_to(repo)}"))
-        print(say("1) 모든 후보의 scores 에 score(0~10 정수)와 reason(한국어 한 줄)을 채우세요.",
-                  "1) Fill in score (a whole number from 0 to 10) and reason (one line in English) for every candidate in scores.")
+        print(say("1) 모든 후보의 scores 에 score(0~10 정수)와 reason(한국어 한 줄)을 채우세요. 한 편을 읽을 때마다 저장하세요.",
+                  "1) Fill in score (a whole number from 0 to 10) and reason (one line in English) for every candidate in "
+                  "scores. Save after each paper.")
               + ("" if data["by"] else say(" by 에는 요약하는 AI 의 이름(Gemini, ChatGPT, Claude)을 적으세요.",
                                            " In by, put the name of the AI that writes them (Gemini, ChatGPT, Claude).")))
         topics = period.kind != "daily"

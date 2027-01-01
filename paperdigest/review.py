@@ -198,9 +198,22 @@ def picks_of(section: Section, sec_data: dict, cfg: Config) -> list[str]:
 def scores_of(sec_data: dict) -> dict[str, int]:
     out = {}
     for key, v in (sec_data.get("scores") or {}).items():
-        if isinstance(v, dict) and isinstance(v.get("score"), int) and not isinstance(v.get("score"), bool):
+        if isinstance(v, dict) and isinstance(v.get("score"), int) and not isinstance(v.get("score"), bool) and not skipped(v):
             out[key] = v["score"]
     return out
+
+
+def skipped(cell: object) -> bool:
+    """AI 의 안전장치가 글을 멈춰서 건너뛴 칸인지: 점수나 요약 자리에 {"skip": true} 라고 적는다."""
+    return isinstance(cell, dict) and cell.get("skip") is True
+
+
+def without_skipped(data: dict) -> dict:
+    """기록에 남길 모양: 건너뛴 칸을 빼면 메일에 '평가 전'이나 요약 없는 논문으로 실리고, 점수가 없는 논문은 다음 정기 메일의 후보가 된다."""
+    def rest(sec: dict, part: str) -> dict:
+        return {k: v for k, v in (sec.get(part) or {}).items() if not skipped(v)}
+
+    return dict(data, sections=[dict(s, scores=rest(s, "scores"), summaries=rest(s, "summaries")) for s in data["sections"]])
 
 
 # --------------------------------------------------------------------------- 검사
@@ -253,7 +266,10 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
         for key in sorted(absent):
             notes.append(say(f"{name}{key}: 평가한 뒤에 들어온 후보라 점수 없이 둡니다.",
                              f"{name}{key}: became a candidate after the rating, so it stays without a score."))
-        cand_keys = [k for k in papers if k not in absent]
+        unrated = [k for k in papers if skipped(raw_scores.get(k))]
+        for key in unrated:
+            notes.append(say(f"{name}{key}: 평가를 건너뛰어 점수 없이 싣습니다.", f"{name}{key}: skipped, so it goes out without a score."))
+        cand_keys = [k for k in papers if k not in absent and k not in unrated]
         for key in cand_keys:
             v = raw_scores.get(key)
             if not isinstance(v, dict) or not isinstance(v.get("score"), int) or isinstance(v.get("score"), bool) \
@@ -263,7 +279,7 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
             elif not str(v.get("reason", "")).strip():
                 problems.append(say(f"{name}{key}: reason 에 한 줄 이유를 넣으세요.", f"{name}{key}: put a one-line reason in reason."))
         for key in raw_scores:
-            if key not in cand_keys:
+            if key not in papers:
                 notes.append(say(f"{name}{key}: 후보가 아니라 무시합니다.", f"{name}{key}: not a candidate, so it is ignored."))
         scores = scores_of(sd)
         if any(k not in scores for k in cand_keys):
@@ -274,6 +290,10 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
             s = summaries.get(key)
             must = not daily or scores[key] >= cfg.must_read_score
             want = 5 if must else 3      # 권하는 주요 결과 수
+            if skipped(s):
+                notes.append(say(f"{name}{key}: 요약을 건너뛰어 점수와 초록에서 고른 문장으로 싣습니다.",
+                                 f"{name}{key}: summary skipped, so it goes out with its score and sentences from the abstract."))
+                continue
             if not isinstance(s, dict):
                 if fill:
                     earlier = sec.earlier_summaries.get(key)
@@ -329,6 +349,9 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
                                             "topic in papers."))
         if fill:
             sd["picks"] = picks
+    if not problems and sections and not any(scores_of(s) for s in by_theme.values()):
+        problems.append(say("평가한 논문이 하나도 없습니다. 이 파일은 올리지 마세요 (메일은 초록에서 고른 문장으로 나갑니다).",
+                            "No paper was rated. Do not push this file (the mail goes out with sentences from the abstracts)."))
     return problems, notes
 
 
@@ -581,6 +604,7 @@ def _take(store: Store, cfg: Config, interests: Interests, now: dt.datetime, bra
                               f"The summary {name} on the branch {branch} has {many(len(problems), 'problem')}, so it could "
                               f"not go into the mail (for example: {problems[0]})"))
         return False
+    data = without_skipped(data)
     data["by"] = str(data.get("by") or ai_name(branch))
     _save(store, now, period, data, [s.get("theme", "") for s in data["sections"]], got)
     return True

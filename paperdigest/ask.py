@@ -223,6 +223,9 @@ class _Body:
                     "고른 논문에만 씁니다.",
                     "- Copy each candidate's `id` exactly as given (`MED:…`, `PPR:…`). Leave out no candidate, and write "
                     "`basis` through `relevance` only for the picked papers."),
+                say("- 안전 규칙 때문에 다룰 수 없는 논문이 있으면 그 논문만 빼고 나머지를 답합니다. 뺀 논문은 메일에 '평가 전'으로 실립니다.",
+                    "- If your safety rules keep you from handling a paper, leave out only that paper and answer for the "
+                    "rest. The mail lists it as not rated yet."),
                 *([say("- 앞선 메일에서 이미 평가한 후보는 고칠 것만 적습니다. 적지 않으면 앞선 점수와 요약을 그대로 씁니다.",
                        "- Of the candidates already rated in earlier mails, list only those you change. The others keep "
                        "their earlier scores and summaries.")]
