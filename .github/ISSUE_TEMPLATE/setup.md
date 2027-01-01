@@ -402,7 +402,7 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 
 </details>
 
-✅ 예약 작업을 만들었으면 내일 메일부터 `ChatGPT 8/10` 처럼 AI 의 점수와 요약이 담깁니다. 작업 하나가 일일, 주간, 월간, 분기 메일을 모두 맡습니다.
+✅ 예약 작업을 만들었으면 내일 메일부터 `ChatGPT 8/10` 처럼 AI 의 점수와 요약이 담깁니다. 작업 하나가 일일부터 연간까지 모든 메일을 맡습니다.
 
 <details><summary>막히면</summary>
 
@@ -436,7 +436,7 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 <details><summary>👉 <b>최대 편수를 정할래요</b></summary>
 
 - [ ] [`config.toml` 고치기](../edit/main/config.toml)를 엽니다.
-- [ ] `max_papers = 0` 이 네 곳에 있습니다. `0` 을 지우고 원하는 수를 적습니다. 잘 모르겠으면 추천하는 수를 적습니다.
+- [ ] `max_papers = 0` 이 여섯 곳에 있습니다. `0` 을 지우고 원하는 수를 적습니다. 잘 모르겠으면 추천하는 수를 적습니다.
 
   | 있는 곳 | 메일 | 추천 |
   |---|---|---|
@@ -444,6 +444,8 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
   | `[weekly]` | 주간 (월요일) | 5 |
   | `[monthly]` | 월간 (매달 1일) | 10 |
   | `[quarterly]` | 분기 (석 달마다) | 10 |
+  | `[halfyearly]` | 반기 (반년마다) | 15 |
+  | `[yearly]` | 연간 (해마다) | 20 |
 
 - [ ] 오른쪽 위 **Commit changes...** 를 누르고, 뜬 창에서 **Commit changes** 를 한 번 더 누릅니다.
 
