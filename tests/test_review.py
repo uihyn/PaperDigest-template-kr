@@ -134,6 +134,34 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual({k: (v["score"], bool(v["summary"])) for k, v in out.items()},
                          {"MED:41500001": (9, True), "PPR:PPR1100001": (5, True)})
 
+    def test_skipped_papers(self):
+        """AI 의 안전장치가 글을 멈춘 칸은 건너뛰고 나머지는 받는다. 평가한 것이 하나도 없는 파일은 올리지 않게 한다."""
+        skip = {"skip": True}
+        day, secs, data = self.daily({"MED:41500001": 9})
+        sd = data["sections"][0]
+        sd["scores"]["PPR:PPR1100001"] = dict(skip)
+        sd["summaries"] = {"MED:41500001": summary()}
+        problems, notes = review.validate(data, secs, self.cfg, fill=True)
+        self.assertEqual((problems, sd["picks"]), ([], ["MED:41500001"]))
+        self.assertEqual(notes, ["PPR:PPR1100001: 평가를 건너뛰어 점수 없이 싣습니다."])
+        again = review.skeleton(day, secs, data)["sections"][0]                 # review start 를 다시 해도 남는다
+        self.assertEqual(again["scores"]["PPR:PPR1100001"], skip)
+
+        sd["summaries"] = {"MED:41500001": dict(skip)}
+        problems, notes = review.validate(data, secs, self.cfg, fill=True)
+        self.assertEqual((problems, len(notes)), ([], 2))
+        kept = review.without_skipped(data)
+        self.assertEqual((list(kept["sections"][0]["scores"]), kept["sections"][0]["summaries"]), (["MED:41500001"], {}))
+        self.store.save_review(day.id, kept)
+        out = review.daily_results(self.store, self.cfg, self.ints.profiles[0], secs[0].candidates)
+        self.assertEqual({k: (v["score"], v["summary"]) for k, v in out.items()}, {"MED:41500001": (9, None)})
+
+        sd["scores"]["MED:41500001"] = dict(skip)
+        for fill in (True, False):
+            problems, _ = review.validate(data, secs, self.cfg, fill=fill)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("올리지 마세요", problems[0])
+
     def test_daily_low_score_has_no_summary(self):
         day, secs, data = self.daily({"MED:41500001": 9, "PPR:PPR1100001": 3})
         data["sections"][0]["summaries"] = {"MED:41500001": summary(), "PPR:PPR1100001": "모양이 다른 요약"}

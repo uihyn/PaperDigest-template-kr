@@ -592,6 +592,21 @@ class DailyReviewTest(RunBase):
         self.run_at(at(14, 8, 13))
         self.assertEqual(len(self.sender.sent), 1)
 
+    def test_skipped_paper(self):
+        """AI 의 안전장치가 한 논문에서 글을 멈춰도 나머지 평가는 메일에 실리고, 그 논문은 주간 메일의 후보로 남는다."""
+        self.run_at(at(14, 4, 14))
+        data = {"by": "Claude 예약 작업", "sections": [{"theme": "", "summaries": {"MED:41500001": summary()}, "scores": {
+            "MED:41500001": {"score": 9, "reason": "이유"}, "PPR:PPR1100001": {"skip": True}}}]}
+        self.t.push_review("claude/review", "daily-2026-12-14", data)
+        ctx = self.run_at(at(14, 6, 55))
+        self.assertEqual((ctx.errors, ctx.warnings), ([], []))
+        self.assertEqual(self.t.remote_branches(), ["data", "main"])
+        html = self.sender.sent[0].html
+        for part in ("Claude 9/10", "PRG-1</span> 은 씨앗 부위 불일치를 허용한다.", "아직 평가 전인 논문"):
+            self.assertIn(part, html)
+        sec = review.pending(self.t.repo, self.store(20), self.cfg, self.ints, dt.date(2026, 12, 20))[0][1][0]
+        self.assertEqual(({p.key for p in sec.candidates}, set(sec.earlier_scores)), (set(self.SCORES), {"MED:41500001"}))
+
     def test_summary_arrives_while_waiting(self):
         """07:00 를 기다리는 실행이 돌고 있으면 그사이 올라온 요약도 보내기 직전에 싣는다."""
         self.run_at(at(14, 4, 14))
