@@ -192,10 +192,12 @@ class CliTest(unittest.TestCase):
     def test_settings_show_most_papers(self):
         """점검과 interests 의 첫 줄에서 메일마다 최대 몇 편인지 볼 수 있다."""
         ints = cli.load_settings(self.t.repo)[1]
-        for text, want in (("", "매일 메일 켬 (AI 요약 최대 10편) · 주간 월요일 2~5편 · 월간 1일 3~10편 · 분기 10편 · 한 통의 최대 논문 수 제한 없음"),
+        longer = "월간 1일 최대 10편 · 분기 최대 10편 · 반기 최대 10편 · 연간 최대 10편 · 꼭 볼 논문만 싣는 메일 월간·분기·반기·연간"
+        for text, want in (("", f"매일 메일 켬 (AI 요약 최대 10편) · 주간 월요일 2~5편 · {longer} · 한 통의 최대 논문 수 제한 없음"),
                            ("[daily]\nmax_papers = 6\nsummaries = 0\n[weekly]\nmax_papers = 4\n",
-                            "매일 메일 켬 (AI 요약 끔) · 주간 월요일 2~4편 · 월간 1일 3~10편 · 분기 10편 · 한 통의 최대 논문 수 일일 6편, 주간 4편"),
-                           ("[daily]\nenabled = false\nmax_papers = 6\n", "매일 메일 끔 · 주간 월요일 2~5편 · 월간 1일 3~10편 · 분기 10편 · 한 통의 최대 논문 수 제한 없음")):
+                            f"매일 메일 켬 (AI 요약 끔) · 주간 월요일 2~4편 · {longer} · 한 통의 최대 논문 수 일일 6편, 주간 4편"),
+                           ("[daily]\nenabled = false\nmax_papers = 6\n" + "".join(f"[{k}]\nenabled = false\n" for k in ("monthly", "quarterly", "halfyearly", "yearly")),
+                            "매일 메일 끔 · 주간 월요일 2~5편 · 한 통의 최대 논문 수 제한 없음")):
             line = cli.describe_settings(config.parse(text), ints)[0]
             self.assertTrue(line.endswith(want), line)
 

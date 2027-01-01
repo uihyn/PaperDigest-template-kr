@@ -35,7 +35,7 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(len(p.keywords), 11)
         self.assertEqual(len(p.authors), 4)
         self.assertEqual(len(p.exclude), 2)
-        self.assertEqual(p.mails, {"daily", "weekly", "monthly", "quarterly"})
+        self.assertEqual(p.mails, {"daily", "weekly", "monthly", "quarterly", "halfyearly", "yearly"})
         self.assertIn("PIWI-piRNA", p.summary)
         piwi = next(k for k in p.keywords if k.terms == ["PIWI"])
         self.assertIn("germline", piwi.context)
@@ -88,7 +88,7 @@ class ThemeTest(unittest.TestCase):
         a, b = ints.profiles
         self.assertEqual(a.mails, {"daily", "weekly"})       # 메일 이름 그대로 적어도 됨
         self.assertEqual(ints.warnings, [])
-        self.assertEqual(b.mails, {"daily", "weekly", "monthly", "quarterly"})
+        self.assertEqual(b.mails, {"daily", "weekly", "monthly", "quarterly", "halfyearly", "yearly"})
         self.assertEqual([x.name for x in a.authors], ["Mello CC"])
         self.assertEqual([x.name for x in b.authors], ["Mello CC", "Richard J. Youle"])
         self.assertIn("공통 요약", a.summary)
@@ -100,6 +100,15 @@ class ThemeTest(unittest.TestCase):
         pink = b.keywords[1]   # 예전 ' / 함께:' 표기도 받는다
         self.assertEqual((pink.terms, pink.context), (["PINK1"], ["Parkin"]))
         self.assertEqual(interests.parse(THEMED).get("미토파지").name, "미토파지")
+
+    def test_mail_words(self):
+        """받을 메일은 두 말의 여러 이름으로 적을 수 있다. 모르는 이름은 알린다."""
+        for words, kinds in (("반기, 연간", {"halfyearly", "yearly"}), ("6개월 · 1년", {"halfyearly", "yearly"}), ("월간 메일, 매년", {"monthly", "yearly"}),
+                             ("half-yearly, yearly", {"halfyearly", "yearly"}), ("Half-yearly mail and quarterly", {"halfyearly", "quarterly"})):
+            ints = interests.parse(f"## 키워드\n- piRNA\n## 받을 메일\n- {words}\n")
+            self.assertEqual((ints.profiles[0].mails, ints.warnings), (kinds, []), words)
+        warnings = interests.parse("## 키워드\n- piRNA\n## 받을 메일\n- 격주\n").warnings
+        self.assertIn("'격주' 은(는) 모르는 메일 종류입니다 (매일·주간·월간·분기·반기·연간·전부)", warnings[0])
 
     def test_errors_have_line_numbers(self):
         text = "# 테마: A\n## 키워드\n- x\n# 테마: A\n## 키워드\n- y\n# 테마: B\n## 연구 요약\n글만 있음\n"

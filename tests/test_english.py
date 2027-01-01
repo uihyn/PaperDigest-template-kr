@@ -174,13 +174,34 @@ class WeekTest(EnglishRun):
         self.assertEqual(self.sender.sent[-1].subject, "Weekly top papers: 1 · Dec 14–20")
 
     def test_month_and_quarter(self):
-        """1월 1일: 월간·분기 메일의 이름과 기간."""
-        self.finder.batches = [sample_records()]
-        self.run_at(at(28, 6, 55))
+        """1월 1일: 월간·분기 메일의 이름과 기간. 반기와 연간은 분기와 논문이 똑같아 보내지 않는다."""
+        for month, recs in ((11, sample_records()[:1]), (12, [paper_like(sample_records()[0], "41600012", "Another PRG-1 story")])):
+            self.finder.batches = [recs]
+            self.run_at(at(28, 6, 55, month=month))
         self.finder.batches = []
-        now = dt.datetime(2027, 1, 1, 6, 55, tzinfo=at(1, 0, 0).tzinfo)
-        self.run_at(now)
-        self.assertEqual(self.subjects()[1:], ["Monthly top papers (candidates): 2 · December 2026", "Quarterly top papers (candidates): 2 · Q4 2026"])
+        ctx = self.run_at(dt.datetime(2027, 1, 1, 6, 55, tzinfo=at(1, 0, 0).tzinfo))
+        self.assertEqual(self.subjects()[2:], ["Monthly top papers (candidates): 1 · December 2026", "Quarterly top papers (candidates): 2 · Q4 2026"])
+        self.assertIn("Yearly mail yearly-2027-01-01: the same papers as in the quarterly mail, so nothing was sent", ctx.report)
+
+    def test_long_mails_with_summaries(self):
+        """반기·연간 메일: 꼭 볼 논문만 싣는다는 말과 AI 에게 주는 규칙."""
+        for month in (2, 9):
+            self.finder.batches = [[paper_like(sample_records()[0], f"4160000{month}", f"PRG-1 story of month {month}")]]
+            self.run_at(at(2, 6, 55, month=month))
+        self.finder.batches = []
+        self.run_at(at(31, 4, 23))
+        request = self.t.remote_text("data", "ai/request.md")
+        for part in ("Papers to pick: only papers with 7 points or more, in order of score (up to 10).", "In `halfyearly-2027-01-01`, `yearly-2027-01-01`, put only papers"):
+            self.assertIn(part, request)
+        self.assertEqual(self.pending(31), ["halfyearly-2027-01-01", "yearly-2027-01-01"])
+        for _ in range(2):
+            self.write_review(at(31, 5, 17), {"MED:41600002": 9, "MED:41600009": 5})
+        self.sender.sent.clear()
+        self.run_at(dt.datetime(2027, 1, 1, 6, 55, tzinfo=at(1, 0, 0).tzinfo))
+        self.assertEqual(self.subjects(), ["Half-yearly top papers: none · H2 2026", "Yearly top papers: 1 · 2026"])
+        half, year = (m.html for m in self.sender.sent)
+        self.assertIn("No paper reached 7/10 this time, so there is nothing to list.", half)
+        self.assertIn("Of the 2 papers from 2026 that match your interests, only those Claude rated 7/10 or higher are here.", year)
 
     def test_empty_day(self):
         self.finder.batches = [[]]

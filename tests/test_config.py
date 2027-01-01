@@ -25,17 +25,32 @@ class PapersTest(unittest.TestCase):
         return {k: (r.min_picks, r.max_picks, r.max_papers) for k in KINDS for r in [cfg.period(k)]}
 
     def test_no_limit_at_first(self):
-        usual = {"daily": (0, 10, 0), "weekly": (2, 5, 0), "monthly": (3, 10, 0), "quarterly": (10, 10, 0)}
+        usual = {"daily": (0, 10, 0), "weekly": (2, 5, 0), "monthly": (0, 10, 0), "quarterly": (0, 10, 0), "halfyearly": (0, 10, 0), "yearly": (0, 10, 0)}
         self.assertEqual(self.read(""), usual)
         self.assertEqual(self.read("".join(f"[{k}]\nmax_papers = 0\n" for k in KINDS)), usual)
         self.assertEqual(self.read('[weekly]\npapers = "1-3"\n[quarterly]\npapers = "8"\n'),
-                         {**usual, "weekly": (1, 3, 0), "quarterly": (8, 8, 0)})
+                         {**usual, "weekly": (1, 3, 0), "quarterly": (0, 8, 0)})
         self.assertEqual(config.parse("[daily]\nmax_cards = 9\n").daily_max_cards, 9)
+
+    def test_only_must_read(self):
+        """월간부터는 꼭 볼 논문만: 모자라도 채우지 않는다. 원하면 메일마다 바꿀 수 있고, 예전 설정 파일(papers = "3-10")도 그대로 읽힌다."""
+        def only(text: str) -> list[str]:
+            cfg = config.parse(text)
+            return [k for k in KINDS if cfg.period(k).only_must_read]
+
+        self.assertEqual(only(""), ["monthly", "quarterly", "halfyearly", "yearly"])
+        old = '[weekly]\npapers = "2-5"\n[monthly]\npapers = "3-10"\n[quarterly]\npapers = "10"\n'
+        self.assertEqual((only(old), self.read(old)), (only(""), self.read("")))
+        other = '[weekly]\nonly_must_read = true\n[monthly]\npapers = "3-10"\nonly_must_read = false\n'
+        self.assertEqual(only(other), ["weekly", "quarterly", "halfyearly", "yearly"])
+        self.assertEqual((self.read(other)["weekly"], self.read(other)["monthly"]), ((0, 5, 0), (3, 10, 0)))
+        with self.assertRaisesRegex(ConfigError, "yearly.only_must_read"):
+            config.parse('[yearly]\nonly_must_read = "응"\n')
 
     def test_every_mail_has_its_own_number(self):
         """싣지 않을 논문까지 AI 에게 요약해 달라고 하지 않는다. 최대 논문 수가 더 크면 요약할 수는 그대로."""
         got = self.read('[daily]\nmax_papers = "7"\n[weekly]\nmax_papers = 8\n[quarterly]\nmax_papers = 4\n')      # 따옴표로 감싸도 읽힌다
-        self.assertEqual(got, {"daily": (0, 7, 7), "weekly": (2, 5, 8), "monthly": (3, 10, 0), "quarterly": (4, 4, 4)})
+        self.assertEqual(got, {**self.read(""), "daily": (0, 7, 7), "weekly": (2, 5, 8), "quarterly": (0, 4, 4)})
         self.assertFalse(Config(daily_summaries=0, daily_max_papers=5).period("daily").enabled)
 
     def test_suggested_numbers(self):

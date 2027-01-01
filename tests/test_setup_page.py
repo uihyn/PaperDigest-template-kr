@@ -239,7 +239,7 @@ class SameNamesTest(unittest.TestCase):
         """권하는 최대 논문 수는 프로그램과 같고, 손으로 고치는 사람에게 말하는 차례는 설정 파일의 차례와 같다."""
         numbers = ", ".join(f"{kind}: {n}" for kind, n in config.SUGGESTED.items())
         self.assertIn(f"PD.SUGGESTED = {{ {numbers} }};", self.lib)
-        names = re.findall(r'\["(\w+)", say\("(\S+?)", "(\S+?)"\), say\(', self.app[self.app.index("const MAILS ="):].split("\n")[0])
+        names = re.findall(r'\["(\w+)", say\("(\S+?)", "(\S+?)"\), say\(', self.app[self.app.index("const MAILS ="):].split("]];")[0])
         self.assertEqual(names, [(kind, *periods.KIND_NAMES[kind]) for kind in config.SUGGESTED])
         for e in EDITIONS:
             lines = re.findall(r"^(?:\[(\w+)\]|(max_papers) = \d+ +#)", e.read("config.toml"), re.M)
@@ -384,24 +384,28 @@ class NodeTest(unittest.TestCase):
         self.assertEqual(got, [{"groups": "keywords"}.get(kind, kind) for kind, _ in names])
 
     def test_most_papers(self):
-        """설정 파일에서 최대 논문 수만 바꾸고 나머지는 글자 하나 건드리지 않는다. 그 줄이 없는 예전 파일이면 손대지 않는다."""
+        """설정 파일에서 최대 논문 수만 바꾸고 나머지는 글자 하나 건드리지 않는다. 그 줄이 하나도 없는 예전 파일이면 손대지 않는다."""
         self.addCleanup(lang.use, lang.current())                       # 영어판 설정을 읽으면 말도 바뀐다
         for e in EDITIONS:
-            most = {"daily": 7, "weekly": 0, "monthly": 100, "quarterly": 12}
-            text = node("return PD.setMost(data, { daily: 0, weekly: 0, monthly: 0, quarterly: 0 });", e.read("config.toml"))
+            most = {"daily": 7, "weekly": 0, "monthly": 100, "quarterly": 12, "halfyearly": 0, "yearly": 30}
+            text = node("return PD.setMost(data.text, data.none);", {"text": e.read("config.toml"), "none": dict.fromkeys(most, 0)})
             self.assertEqual(node("return [PD.readMost(data.text), PD.readMost(PD.setMost(data.text, data.most))];", {"text": text, "most": most}), [dict.fromkeys(most, 0), most])
-            got = node("const text = PD.setMost(data.text, data.most); return [text, PD.setMost(text, data.most), PD.setMost(data.text, { ...data.most, daily: 0, monthly: 0, quarterly: 0 })];", {"text": text, "most": most})
+            got = node("const text = PD.setMost(data.text, data.most); return [text, PD.setMost(text, data.most), PD.setMost(text, data.none)];", {"text": text, "most": most, "none": dict.fromkeys(most, 0)})
             cfg = config.parse(got[0])
             self.assertEqual({kind: cfg.period(kind).max_papers for kind in most}, most)
             self.assertEqual(got[1:], [got[0], text])                                    # 다시 적어도 그대로, 0 으로 되돌리면 처음 파일
             before, after = text.splitlines(), got[0].splitlines()
             changed = [(a, b) for a, b in zip(before, after, strict=True) if a != b]
             self.assertEqual([(a.split("=")[0], a.index("#"), a[a.index("#"):]) for a, _ in changed], [(b.split("=")[0], b.index("#"), b[b.index("#"):]) for _, b in changed])       # 설명은 제자리
-            self.assertEqual(len(changed), 3)
+            self.assertEqual(len(changed), 4)
+            # 반기와 연간이 생기기 전에 만든 저장소: 파일에 있는 메일만 보여 주고 바꾼다
+            old = re.sub(r"(?ms)^\[halfyearly\].*?(?=^\[review\])", "", text)
+            read, new = node("return [PD.readMost(data.text), PD.setMost(data.text, data.most)];", {"text": old, "most": most})
+            self.assertEqual((list(read), config.parse(new).quarterly.max_papers, "yearly" in new), (["daily", "weekly", "monthly", "quarterly"], 12, False))
         odd = '[daily]\r\nmax_papers="15"\r\n[weekly]\r\n  max_papers = 5 # 다섯\r\n[review]\r\nmax_papers = 9\r\n'
         self.assertEqual(node('return PD.setMost(data, { daily: 8, weekly: 100 });', odd),
                          '[daily]\r\nmax_papers=8\r\n[weekly]\r\n  max_papers = 100 # 다섯\r\n[review]\r\nmax_papers = 9\r\n')
-        self.assertEqual(node("return [PD.setMost(data, PD.SUGGESTED), PD.readMost(data)];", re.sub(r"(?m)^max_papers.*\n", "", EDITIONS[0].read("config.toml"), count=1)), [None, None])
+        self.assertEqual(node("return [PD.setMost(data, PD.SUGGESTED), PD.readMost(data)];", re.sub(r"(?m)^max_papers.*\n", "", EDITIONS[0].read("config.toml"))), [None, None])
 
     def test_mail_time(self):
         """받는 시각을 바꾼 설정 파일을 프로그램이 그 시각으로 읽고, 나머지는 글자 하나 바뀌지 않는다."""

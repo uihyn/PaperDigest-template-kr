@@ -248,8 +248,8 @@ class MailTest(unittest.TestCase):
         none = render.periodic(quarter, self.profile, self.cfg, self.papers, {"theme": "", "scores": {}}, [])
         self.assertEqual(none.subject, "분기 주목 논문 없음 · 2026년 4분기")
         month = periods.parse_id("monthly-2027-01-01")
-        self.assertTrue(render.periodic(month, self.profile, self.cfg, self.papers, sec, [key], test=True)
-                        .subject.startswith("[시험] 월간 주목 논문 1편 · 2026년 12월"))
+        self.assertEqual(render.periodic(month, self.profile, self.cfg, self.papers, sec, [key], test=True).subject,
+                         f"[시험] 월간 주목 논문 {len(self.papers)}편 · 2026년 12월")           # 제목만 보이는 꼭 볼 논문도 센다
 
 
 class OrderTest(unittest.TestCase):
@@ -357,6 +357,55 @@ class OrderTest(unittest.TestCase):
         candidates = render.periodic(self.WEEK, self.profile, self.cfg, papers, None, [])
         self.assertEqual((candidates.subject, self.shown(candidates.html)), ("주간 주목 논문 후보 2편 · 12월 14~20일", [7, 6]))
         self.assertIn("점수가 낮은 5편은 뺐습니다.", candidates.html)
+
+    def test_must_read_papers_only(self):
+        """월간부터는 꼭 볼 논문만 싣는다: 요약 카드 다음의 제목도 7점 이상만 나오고, 핵심 주제에서도 그 밖의 논문은 빠진다."""
+        papers = self.papers(7, 8, 9, 10, 11, 12, 13)
+        topics = [{"name": "함께 묶은 주제", "summary": "요약 하나.", "papers": ["MED:6", "MED:2", "MED:3"]},
+                  {"name": "낮은 논문의 주제", "summary": "요약 둘.", "papers": ["MED:4", "MED:5"]}]
+        sec = {"theme": "", "scores": self.rated(papers, 8, 3, 7, 6, 2, 9, 7), "summaries": {}, "topics": topics}
+        for pid, when in (("monthly-2027-01-01", "월간 주목 논문 4편 · 2026년 12월"), ("quarterly-2027-01-01", "분기 주목 논문 4편 · 2026년 4분기"),
+                          ("halfyearly-2027-01-01", "반기 주목 논문 4편 · 2026년 하반기"), ("yearly-2027-01-01", "연간 주목 논문 4편 · 2026년")):
+            mail = render.periodic(periods.parse_id(pid), self.profile, self.cfg, papers, sec, ["MED:6", "MED:1"], by="Claude", total=30)
+            self.assertEqual((mail.subject, self.shown(mail.text), sorted(self.shown(mail.html))), (when, [6, 1, 7, 3], [1, 3, 6, 7]))
+        self.assertIn("2026년에 모은 관심 논문 30편 가운데 Claude 가 7점 이상으로 평가한 논문만 실었습니다.", mail.html)
+        self.assertIn(">지난해 꼭 볼 논문 4편</div>", mail.html)
+        self.assertIn("그 밖의 꼭 볼 논문 2편", mail.html)
+        self.assertIn("함께 묶은 주제", mail.html)
+        self.assertNotIn("낮은 논문의 주제", mail.html)
+        self.assertIn("7점 이상인 논문만, 요약은 최대 10편", mail.html)
+        self.assertNotIn("평가하지 않은", mail.html)
+
+        self.cfg.yearly.max_papers = 3
+        cut = render.periodic(periods.parse_id("yearly-2027-01-01"), self.profile, self.cfg, papers, sec, ["MED:6", "MED:1"], by="Claude")
+        self.assertEqual((cut.subject, self.shown(cut.text)), ("연간 주목 논문 3편 · 2026년", [6, 1, 7]))
+        self.assertIn("점수가 낮은 1편은 뺐습니다 (꼭 볼 논문 점수 1편 포함).", cut.text)
+        self.cfg.yearly.only_must_read, self.cfg.yearly.max_papers = False, 0                        # 바꾼 사람의 메일은 예전 모양
+        full = render.periodic(periods.parse_id("yearly-2027-01-01"), self.profile, self.cfg, papers, sec, ["MED:6", "MED:1"], by="Claude")
+        self.assertEqual((full.subject, sorted(self.shown(full.html))), ("연간 주목 논문 2편 · 2026년", list(range(1, 8))))
+
+    def test_no_must_read_paper(self):
+        """꼭 볼 논문이 없으면 없다고만 알린다. AI 가 평가하지 않은 논문이 있으면 그 수도."""
+        month, papers = periods.parse_id("monthly-2027-01-01"), self.papers(9, 8, 7)
+        none = render.periodic(month, self.profile, self.cfg, papers, {"theme": "", "scores": self.rated(papers, 6, 5)}, [], by="Claude")
+        self.assertEqual((none.subject, self.shown(none.html + none.text)), ("월간 주목 논문 없음 · 2026년 12월", []))
+        for part in (">지난달 꼭 볼 논문 없음</div>", "2026년 12월 관심 논문 3편을 Claude 가 평가해 골랐습니다.",
+                     "이번에는 7점 이상인 논문이 없어 실을 논문이 없습니다.", "Claude 가 평가하지 않은 논문 1편은 싣지 않았습니다."):
+            self.assertIn(part, none.html)
+        self.assertIn("(관심 논문 3편 중) Claude 가 평가하지 않은 논문 1편은 싣지 않았습니다.", none.text)
+
+    def test_candidates_of_the_long_mails(self):
+        """AI 요약이 없을 때: 꼭 볼 논문만 싣는 메일은 관심사 점수가 높은 순으로 10편만 보인다 (나머지 제목은 없음)."""
+        papers = self.papers(*range(20, 7, -1))
+        year = render.periodic(periods.parse_id("yearly-2027-01-01"), self.profile, self.cfg, papers, None, [], total=200)
+        self.assertEqual((year.subject, self.shown(year.html), self.shown(year.text)),
+                         ("연간 주목 논문 후보 10편 · 2026년", list(range(1, 11)), list(range(1, 11))))
+        self.assertIn("2026년 관심 논문 200편 가운데 관심사 점수가 높은 순입니다.", year.html)
+        self.assertIn("점수가 높은 순, 최대 10편", year.html)
+        for word in ("다음 순위 후보", "뺐습니다"):
+            self.assertNotIn(word, year.html + year.text)
+        self.cfg.yearly.max_papers = 4
+        self.assertEqual(self.shown(render.periodic(periods.parse_id("yearly-2027-01-01"), self.profile, self.cfg, papers, None, []).html), [1, 2, 3, 4])
 
     def test_more_papers_after_the_summaries(self):
         """요약이 온 뒤에 요약할 편수를 늘리면 요약이 없는 논문은 초록에서 고른 문장으로 보인다."""

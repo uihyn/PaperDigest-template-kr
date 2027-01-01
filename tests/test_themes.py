@@ -148,25 +148,23 @@ class ThemesTest(RunBase):
         self.assertEqual((len(topics["표적 인식"]), topics["표적 인식"][0]["papers"], topics["바이러스 방어"]), (1, [PIRNA], None))
 
     def test_divide_before_the_monthly_mail(self):
-        """받기 전날 평가까지 끝난 월간·분기 메일: 그 뒤에 나눠도 두 주제의 메일 모두 점수와 요약을 싣고 간다."""
+        """받기 전날 평가까지 끝난 월간 메일: 그 뒤에 나눠도 두 주제의 메일 모두 점수와 요약을 싣고 간다."""
         self.rated_monday()
         self.run_at(at(31, 4, 14))
-        for _ in range(2):
-            store = self.store(31)
-            period, sections = review.pending(self.t.repo, store, self.cfg, self.ints, dt.date(2026, 12, 31))[0]
-            data = review.skeleton(period, sections)
-            data["sections"][0]["summaries"] = {PIRNA: summary(), VIRUS: summary()}
-            data["sections"][0]["topics"] = [{"name": "작은 RNA", "summary": "요약.", "papers": [VIRUS, PIRNA]}]
-            self.assertEqual(review.validate(data, sections, self.cfg)[0], [])
-            self.t.push_review("claude/" + period.id, period.id, data)
+        (period, sections), = review.pending(self.t.repo, self.store(31), self.cfg, self.ints, dt.date(2026, 12, 31))
+        data = review.skeleton(period, sections)
+        data["sections"][0]["scores"][VIRUS]["score"] = 7                     # 한 달을 견줘 꼭 볼 논문으로 올림
+        data["sections"][0]["summaries"] = {PIRNA: summary(), VIRUS: summary()}
+        data["sections"][0]["topics"] = [{"name": "작은 RNA", "summary": "요약.", "papers": [VIRUS, PIRNA]}]
+        self.assertEqual(review.validate(data, sections, self.cfg)[0], [])
+        self.t.push_review("claude/" + period.id, period.id, data)
         self.run_at(at(31, 8, 13))
         self.sender.sent.clear()
         self.use(TARGETS + DEFENSE)
         self.run_at(at(31, 13, 17))
         self.assertEqual(self.subjects(), [])
         self.run_at(dt.datetime(2027, 1, 1, 6, 55, tzinfo=KST))
-        self.assertEqual(self.subjects(), [f"{name} 주목 논문 1편 · {when} · {theme}" for name, when in (("월간", "2026년 12월"), ("분기", "2026년 4분기"))
-                                           for theme in ("표적 인식", "바이러스 방어")])
+        self.assertEqual(self.subjects(), [f"월간 주목 논문 1편 · 2026년 12월 · {theme}" for theme in ("표적 인식", "바이러스 방어")])
         for mail in self.sender.sent:
             self.assertIn("씨앗 부위 불일치를 허용한다", mail.html)       # 앞서 쓴 요약
 

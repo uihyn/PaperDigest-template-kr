@@ -1,12 +1,14 @@
 import datetime as dt
+import json
 import shutil
 import tempfile
 import unittest
 from pathlib import Path
 
-from paperdigest import periods, review
+from paperdigest import interests, periods, review
 from paperdigest.config import PeriodConfig
 from paperdigest.match import Matcher
+from paperdigest.models import Paper, ThemeMatch
 from paperdigest.store import Store
 
 from helpers import sample_config, sample_interests, sample_papers
@@ -219,6 +221,7 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual([p.key for p in review.reading_list(sec, 10)], ["PPR:PPR1100001"])      # 전문으로 요약한 논문은 뺌
 
     def test_broader_review_wins(self):
+        self.store.add_papers([Paper(key="MED:1", source="MED", pmid="1", title="November.", day="2026-11-20", themes={"": ThemeMatch(score=9)})])
         for pid, score in (("weekly-2026-12-21", 7), ("daily-2026-12-15", 9), ("monthly-2027-01-01", 5)):
             data = filled(self.sections, {"MED:41500001": score})
             self.store.save_review(pid, data)
@@ -263,6 +266,140 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("[내 연구]", text)
         self.assertIn("MED:41500001", text)
         self.assertIn("전문: 없음", text)
+
+
+class LongMailTest(unittest.TestCase):
+    """월간, 분기, 반기, 연간 메일: 그 기간에 모은 논문에서 꼭 볼 논문(7점 이상)만 다시 고른다."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.cfg = sample_config()
+        self.ints = interests.parse("## 키워드\n- piRNA\n")
+        self.store = Store(self.tmp, dt.date(2027, 12, 31))
+
+    def collect(self, day: str, *numbers: int, **over) -> None:
+        """그날 모은 논문들. 번호가 클수록 관심사 점수가 낮다."""
+        self.store.add_papers([Paper(**{"key": f"MED:{n}", "source": "MED", "pmid": str(n), "title": f"Paper {n}.", "abstract": f"Abstract {n}.",
+                                        "day": day, "themes": {"": ThemeMatch(score=20 - n / 10)}, **over}) for n in numbers])
+
+    def rate(self, pid: str, scores: dict[int, int], summaries: tuple[int, ...] = ()) -> None:
+        self.store.save_review(pid, {"period": pid, "by": "Claude", "sections": [
+            {"theme": "", "scores": {f"MED:{n}": {"score": s, "reason": f"이유 {n}"} for n, s in scores.items()},
+             "summaries": {f"MED:{n}": summary() for n in summaries}}]})
+
+    def section(self, pid: str, **kw) -> review.Section:
+        return review.build_section(self.store, self.cfg, self.ints.profiles[0], periods.parse_id(pid), **kw)
+
+    @staticmethod
+    def keys(sec: review.Section) -> list[int]:
+        return [int(p.pmid) for p in sec.candidates]
+
+    def test_picks_are_not_filled_up(self):
+        """7점 이상이 모자라도 채우지 않는다. 고른 논문의 요약과, 그 논문들만의 핵심 주제만 묻는다."""
+        self.collect("2027-06-03", 1, 2, 3, 4)
+        sec = self.section("monthly-2027-07-01")
+        data = filled([sec], {"MED:1": 9, "MED:2": 6, "MED:3": 7, "MED:4": 6})
+        sd = data["sections"][0]
+        sd["summaries"] = {"MED:1": summary(), "MED:3": summary()}
+        sd["topics"] = [{"name": "주제", "summary": "요약.", "papers": ["MED:1", "MED:2"]}]
+        problems, _ = review.validate(data, [sec], self.cfg, fill=True)
+        self.assertEqual(sd["picks"], ["MED:1", "MED:3"])
+        self.assertEqual(problems, ["topics 1번째: papers 에 이 주제에 속한 꼭 볼 논문 id 를 적으세요."])
+        self.assertEqual(review.validate(data, [sec], self.cfg)[0], [])                  # 이미 온 요약은 받고, 6점 논문은 메일에서 뺀다
+        sd["topics"][0]["papers"] = ["MED:1", "MED:3"]
+        self.assertEqual(review.validate(data, [sec], self.cfg, fill=True), ([], []))
+        self.cfg.monthly = PeriodConfig(True, 3, 10)                                       # papers = "3-10", only_must_read = false 로 바꾼 사람은 3편까지 채운다
+        review.validate(data, [sec], self.cfg, fill=True)
+        self.assertEqual(sd["picks"], ["MED:1", "MED:3", "MED:2"])
+
+    def test_few_must_reads_need_no_topics(self):
+        self.collect("2027-06-03", 1, 2, 3)
+        sec = self.section("yearly-2028-01-01")
+        data = filled([sec], {"MED:1": 8, "MED:2": 6})
+        data["sections"][0]["summaries"] = {"MED:1": summary()}
+        self.assertEqual(review.validate(data, [sec], self.cfg, fill=True), ([], []))      # 한 편으로는 묶을 것이 없다
+        none = filled([sec], {})
+        self.assertEqual(review.validate(none, [sec], self.cfg, fill=True), ([], []))
+        self.assertEqual(none["sections"][0]["picks"], [])
+
+    def test_every_must_read_is_a_candidate(self):
+        """한 해 동안 꼭 볼 논문이 아무리 많아도 빠뜨리지 않는다. 낮은 점수의 논문은 편수를 정해 둔다."""
+        self.cfg.review_candidates, self.cfg.yearly.max_picks = 3, 1
+        self.collect("2027-03-03", *range(1, 21))
+        self.collect("2027-04-03", 30, 31, 32, 33)
+        self.rate("monthly-2027-04-01", {n: 8 if n > 12 else 5 for n in range(1, 21)})
+        sec = self.section("yearly-2028-01-01")
+        self.assertEqual(self.keys(sec), [*range(13, 21), 30, 31, 32])                     # 8점은 모두, 평가 전인 논문은 관심사 점수 순으로 3편
+        self.assertEqual((len(sec.candidates), sec.total), (11, 24))
+        self.cfg.yearly.only_must_read = False
+        self.assertEqual(self.keys(self.section("yearly-2028-01-01")), [13, 14, 15, 30, 31, 32])
+
+    def test_same_papers_go_once(self):
+        """쓰기 시작한 첫 달이 지나면 지난달의 논문이 지난 분기와 지난해의 논문 전부다. 같은 메일을 여러 통 보내지 않는다."""
+        longer = ("quarterly-2028-01-01", "halfyearly-2028-01-01", "yearly-2028-01-01")
+        self.collect("2027-12-20", 1, 2)
+        self.assertEqual(self.keys(self.section("monthly-2028-01-01")), [1, 2])
+        for pid in longer:
+            sec = self.section(pid)
+            self.assertEqual((sec.candidates, sec.same_as.id, sec.total), ([], "monthly-2028-01-01", 2))
+        self.cfg.monthly.enabled = False                                                 # 월간을 받지 않으면 그다음으로 짧은 것을 보낸다
+        self.assertEqual([x.same_as and x.same_as.kind for x in map(self.section, longer)], [None, "quarterly", "quarterly"])
+        self.cfg.monthly.enabled = True
+        self.ints = interests.parse("## 키워드\n- piRNA\n## 받을 메일\n- 매일, 주간, 연간\n")
+        self.assertIsNone(self.section("yearly-2028-01-01").same_as)
+        self.ints = interests.parse("## 키워드\n- piRNA\n")
+        self.collect("2027-08-20", 3)                                                     # 그 앞의 논문이 있으면 따로 보낸다
+        self.assertEqual([x.same_as and x.same_as.kind for x in map(self.section, longer)], ["monthly", None, "halfyearly"])
+        self.assertEqual([s.period.kind for s in review.build_sections(self.store, self.cfg, self.ints, periods.parse_id(longer[1]))], ["halfyearly"])
+        self.assertEqual(review.build_sections(self.store, self.cfg, self.ints, periods.parse_id(longer[2])), [])
+        self.assertIsNone(self.section("weekly-2027-12-27").same_as)
+
+    def test_preprint_that_was_published(self):
+        """프리프린트가 같은 기간에 학술지에 실렸으면 학술지 논문만. 기간이 다르면 그대로 둔다."""
+        self.collect("2027-02-03", 1, key="PPR:1", source="PPR", pmid="", preprint=True, title="Small RNAs in C. elegans", themes={"": ThemeMatch(score=19)})
+        self.collect("2027-02-03", 2)
+        self.collect("2027-09-03", 3, title="Small RNAs in C. Elegans.")
+        self.assertEqual([p.key for p in self.section("yearly-2028-01-01").candidates], ["MED:2", "MED:3"])
+        self.assertEqual([p.key for p in self.section("monthly-2027-03-01").candidates], ["MED:2", "PPR:1"])
+
+    def test_drafts_of_the_same_morning(self):
+        """1월 1일에는 여러 메일을 잇달아 요약한다: 방금 쓴 월간의 점수와 요약을 분기가, 그것을 다시 반기가 이어 쓴다."""
+        self.collect("2027-11-03", 1)
+        self.collect("2027-12-03", 2)
+        folder = self.tmp / "repo" / "review"
+        folder.mkdir(parents=True)
+        month = {"period": "monthly-2028-01-01", "sections": [{"theme": "", "scores": {"MED:2": {"score": 9, "reason": "한 달을 견준 이유"}},
+                                                               "summaries": {"MED:2": summary()}}]}
+        (folder / "monthly-2028-01-01.json").write_text(json.dumps(month), encoding="utf-8")
+        (folder / "broken.json").write_text("{", encoding="utf-8")
+        (folder / "2027-12-31.json").write_text('{"papers": []}', encoding="utf-8")       # 채팅 답 모양은 기록으로 옮긴 뒤에 쓴다
+        fresh = review.drafts(self.tmp / "repo")
+        self.assertEqual([pid for pid, _ in fresh], ["monthly-2028-01-01"])
+        self.assertEqual(self.section("quarterly-2028-01-01").earlier_scores, {})
+        sec = self.section("quarterly-2028-01-01", fresh=fresh)
+        self.assertEqual(sec.earlier_scores, {"MED:2": {"score": 9, "reason": "한 달을 견준 이유", "from": "monthly-2028-01-01"}})
+        self.assertEqual(list(sec.earlier_summaries), ["MED:2"])
+        self.assertEqual(review.drafts(self.tmp / "nowhere"), [])
+
+    def test_with_earlier(self):
+        """이 메일의 평가에 없는 논문은 앞선 메일의 점수와 요약으로 채운다. 이 메일에서 새로 매긴 것이 먼저다."""
+        self.collect("2027-06-03", 1, 2, 3)
+        self.rate("weekly-2027-06-07", {1: 9, 2: 8}, summaries=(1, 2))
+        sec = self.section("monthly-2027-07-01")
+        sd = review.with_earlier(sec, {"theme": "", "scores": {"MED:1": {"score": 6, "reason": "한 달을 견주면 낮음"}, "MED:2": {"skip": True}}})
+        self.assertEqual({k: v["score"] for k, v in sd["scores"].items()}, {"MED:1": 6, "MED:2": 8})
+        self.assertEqual(list(sd["summaries"]), ["MED:2"])
+        self.assertEqual(review.picks_of(sec, sd, self.cfg), ["MED:2"])
+
+    def test_describe(self):
+        """요약이 없는 논문은 꼭 볼 논문이 될 수 있는 것만 읽을거리를 준다. 규칙도 함께 알려 준다."""
+        self.collect("2027-06-03", 1, 2, 3)
+        self.rate("weekly-2027-06-07", {1: 7, 2: 6, 3: 5})
+        text = review.describe(self.section("monthly-2027-07-01"), self.store, self.cfg)
+        self.assertEqual([f"Abstract {n}." in text for n in (1, 2, 3)], [True, True, False])
+        self.assertIn("이 메일에는 7점 이상인 논문만 실립니다", text)
+        self.assertIn("편수를 맞추려고 점수를 올리지 마세요", text)
 
 
 if __name__ == "__main__":

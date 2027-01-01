@@ -3,6 +3,7 @@
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import unittest
 from unittest import mock
@@ -147,10 +148,10 @@ class RunTest(RunBase):
         self.run_at(at(21, 13, 17))
         self.assertEqual(len(self.sender.sent), n)
 
-        # 1월 1일: 월간·분기 메일 후보는 주간 점수를 이어받는다
+        # 1월 1일: 월간 메일 후보는 주간 점수를 이어받는다. 분기·반기·연간은 월간과 논문이 똑같아 따로 쓰지 않는다
         store = Store(open_data(self.t.repo), dt.date(2026, 12, 31))
         items = dict((p.id, s) for p, s in review.pending(self.t.repo, store, self.cfg, self.ints, dt.date(2026, 12, 31)))
-        self.assertEqual(set(items), {"monthly-2027-01-01", "quarterly-2027-01-01"})
+        self.assertEqual(set(items), {"monthly-2027-01-01"})
         self.assertEqual(items["monthly-2027-01-01"][0].earlier_scores["MED:41500001"]["score"], 9)
 
     def test_waits_for_usual_ai(self):
@@ -407,6 +408,68 @@ class RunTest(RunBase):
                      fulltext=lambda p: "", mailbox=self.mailbox, **self.details.fakes)
         self.assertEqual(self.sleeps, [13 * 60])
         self.assertEqual(self.subjects(), ["일일 새 논문 2편 · 12월 14일"])
+
+
+class LongMailRunTest(RunBase):
+    """1월 1일: 월간, 분기, 반기, 연간이 함께 나간다. 모두 모아 둔 논문에서 다시 고르고, 꼭 볼 논문만 싣는다."""
+
+    NEW_YEAR = dt.datetime(2027, 1, 1, 6, 55, tzinfo=KST)
+
+    def collect(self, *months: int) -> None:
+        """달마다 2일에 논문을 한 편씩 모으고 일일 메일을 보낸 기록. 논문 번호와 제목에 달이 들어간다."""
+        for m in months:
+            self.finder.batches = [[paper_like(sample_records()[0], str(41600000 + m), f"PRG-1 story of month {m}")]]
+            self.run_at(at(2, 6, 55, month=m))
+        self.finder.batches = []
+        self.sender.sent.clear()
+
+    def titles(self) -> list[list[int]]:
+        """메일마다 나오는 논문의 달."""
+        return [sorted({int(m) for m in re.findall(r"story of month (\d+)", mail.html)}) for mail in self.sender.sent]
+
+    def test_without_ai(self):
+        self.collect(2, 8, 11, 12)
+        self.run_at(self.NEW_YEAR)
+        self.assertEqual(self.subjects(), ["월간 주목 논문 후보 1편 · 2026년 12월", "분기 주목 논문 후보 2편 · 2026년 4분기",
+                                           "반기 주목 논문 후보 3편 · 2026년 하반기", "연간 주목 논문 후보 4편 · 2026년"])
+        self.assertEqual(self.titles(), [[12], [11, 12], [8, 11, 12], [2, 8, 11, 12]])
+        self.assertEqual([a[0] for m in self.sender.sent for a in m.attachments][-1], "papers-for-ai-yearly-2027-01-01.txt")
+        self.run_at(self.NEW_YEAR + dt.timedelta(hours=7))                     # 다시 돌아도 또 보내지 않는다
+        self.assertEqual(len(self.sender.sent), 4)
+
+    def test_with_summaries(self):
+        """전날 AI 가 네 통을 평가해 두었다: 6점 논문은 어디에도 실리지 않고, 새로 찾는 논문도 없다."""
+        self.collect(2, 8, 11, 12)
+        self.run_at(at(31, 4, 14))
+        self.assertEqual(self.pending(31), [f"{k}-2027-01-01" for k in ("monthly", "quarterly", "halfyearly", "yearly")])
+        for _ in range(4):
+            self.write_review(at(31, 5, 17), {"MED:41600002": 9, "MED:41600008": 6, "MED:41600011": 8, "MED:41600012": 7})
+        searches = len(self.finder.calls)
+        self.run_at(self.NEW_YEAR)
+        self.assertEqual(self.subjects(), ["월간 주목 논문 1편 · 2026년 12월", "분기 주목 논문 2편 · 2026년 4분기",
+                                           "반기 주목 논문 2편 · 2026년 하반기", "연간 주목 논문 3편 · 2026년"])
+        self.assertEqual(self.titles(), [[12], [11, 12], [11, 12], [2, 11, 12]])
+        self.assertIn("2026년에 모은 관심 논문 4편 가운데 Claude 가 7점 이상으로 평가한 논문만 실었습니다.", self.sender.sent[-1].html)
+        self.assertEqual(len(self.finder.calls), searches + 1)                 # 일일 메일을 위한 그날의 검색 한 번뿐
+
+    def test_same_papers_once(self):
+        """12월에 쓰기 시작한 사람: 네 통의 논문이 똑같아 월간 한 통만 받는다."""
+        self.collect(12)
+        ctx = self.run_at(self.NEW_YEAR)
+        self.assertEqual(self.subjects(), ["월간 주목 논문 후보 1편 · 2026년 12월"])
+        for name in ("분기 메일 quarterly", "반기 메일 halfyearly", "연간 메일 yearly"):
+            self.assertIn(f"{name}-2027-01-01: 월간 메일과 논문이 똑같아 보내지 않음", ctx.report)
+        self.run_at(self.NEW_YEAR + dt.timedelta(hours=7))
+        self.assertEqual(len(self.sender.sent), 1)
+
+    def test_late_full_text_of_an_old_paper(self):
+        """연간 메일을 앞두고는 한 해 전에 모은 논문도 공개 전문이 올라왔는지 다시 본다."""
+        self.collect(2)
+        self.pmcids = {"41600002": "PMC12900002"}
+        ctx = self.run_at(at(30, 6, 55))
+        self.assertFalse([line for line in ctx.report if line.startswith("PMC 번호 확인")])
+        ctx = self.run_at(at(31, 6, 55))
+        self.assertIn("PMC 번호 확인: 모은 뒤에 공개 전문이 올라온 논문 1편", ctx.report)
 
 
 class FullTextRunTest(RunBase):
