@@ -18,19 +18,34 @@ enabled = true
 weekday = "월"
 max_papers = 0             # 한 통에 실을 최대 논문 수. 0 은 제한 없음 (정한다면 5 추천)
 papers = "2-5"             # AI 가 요약해 카드로 보여 줄 꼭 볼 논문 수 (나머지는 제목만)
+only_must_read = false     # true 면 꼭 볼 논문만 싣고, 모자라도 다른 논문으로 채우지 않음
 
-[monthly]                  # 월간 주목 논문: 매달 1일, 지난달 꼭 볼 논문
+[monthly]                  # 월간 주목 논문: 매달 1일, 지난달에 모은 논문 가운데 꼭 볼 논문만
 enabled = true
 max_papers = 0             # 0 은 제한 없음 (정한다면 10 추천)
-papers = "3-10"
+papers = "10"              # AI 가 요약해 카드로 보여 줄 최대 편수 (꼭 볼 논문이 더 많으면 나머지는 제목과 한 줄 평가)
+only_must_read = true      # 꼭 볼 논문만. false 면 주간처럼 모자란 편수를 채우고 다른 논문도 제목으로 실음 (분기, 반기, 연간도 같음)
 
-[quarterly]                # 분기 주목 논문: 1·4·7·10월 1일, 지난 분기 꼭 볼 논문
+[quarterly]                # 분기 주목 논문: 1·4·7·10월 1일, 지난 분기의 꼭 볼 논문만
 enabled = true
 max_papers = 0             # 0 은 제한 없음 (정한다면 10 추천)
 papers = "10"
+only_must_read = true
+
+[halfyearly]               # 반기 주목 논문: 1·7월 1일, 지난 6개월의 꼭 볼 논문만
+enabled = true
+max_papers = 0             # 0 은 제한 없음 (정한다면 15 추천)
+papers = "10"
+only_must_read = true
+
+[yearly]                   # 연간 주목 논문: 1월 1일, 지난해의 꼭 볼 논문만
+enabled = true
+max_papers = 0             # 0 은 제한 없음 (정한다면 20 추천)
+papers = "10"
+only_must_read = true
 
 [review]                   # 정기 메일의 AI 평가·요약
-must_read_score = 7        # 꼭 볼 논문 기준 (AI 0~10점). 넘는 논문이 모자라면 다음 점수 순으로 채움 (4점 이상만)
+must_read_score = 7        # 꼭 볼 논문 기준 (AI 0~10점). 주간 메일만, 넘는 논문이 모자라면 다음 점수 순으로 채움 (4점 이상만)
 wait_until = "18:00"       # 받는 날 AI 요약을 기다리는 시각. 이때까지 없으면 후보 메일을 먼저 보냄 (요약을 받아 본 적이 없으면 기다리지 않음). send_time 보다 이르면 send_time 에서 4시간 뒤로 봄
 candidates = 40            # AI 가 평가할 최대 후보 수
 full_text = 10             # 전문을 미리 받아 둘 상위 후보 수
