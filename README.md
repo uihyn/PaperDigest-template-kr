@@ -444,7 +444,8 @@ AI 가 새 논문을 내 연구 기준으로 평가해 점수, 핵심 결론, �
   ```
 
   </details>
-- [ ] **Schedule** 에서 **Daily** 와 오전 **5:17** 을, **Repository** 에서 내 `PaperDigest` 를 고릅니다. 모델과 나머지는 그대로 둡니다.
+- [ ] 지시문 칸에서 모델을 **Opus 5** 로 바꿉니다. 더 새로운 Opus 는 안전장치가 생명과학 논문의 요약을 도중에 멈출 때가 있습니다.
+- [ ] **Schedule** 에서 **Daily** 와 오전 **5:17** 을, **Repository** 에서 내 `PaperDigest` 를 고릅니다. 나머지는 그대로 둡니다.
 - [ ] **Advanced settings → Connectors** 에 보이는 것을 모두 빼고 **Create** 를 누릅니다.
 - [ ] 만든 작업에서 **Run now** 를 누르고, **History** 에 생긴 실행이 끝나는지 봅니다. '할 일이 없었다'고 나오면 잘 된 것입니다 (정기 메일 전날이면 요약을 올립니다).
 
@@ -538,7 +539,8 @@ Gemini 가 내 저장소에서 일하게 해 주는 Google 의 **Antigravity** �
 - **요약이 메일보다 늦은 날**은 요약 없이 제시간에 메일이 갑니다.
 - **Claude**
   - **History** 에 경고가 뜨면 위의 GitHub 연결과 앱 설치에서 `PaperDigest` 를 골랐는지 확인하고 **Run now** 를 다시 누릅니다.
-  - 모델은 기본값(Opus)을 씁니다. Fable 은 요금제에 따라 추가 요금(usage credits)으로 잡혀 작업이 꺼질 수 있습니다.
+  - 모델은 **Opus 5** 를 권합니다. Opus 5.5 와 5.6 은 생물학 안전장치가 걸리면 글을 멈추거나 Opus 5 로 바뀝니다 ([Anthropic 의 설명](https://support.claude.com/en/articles/16049681-why-claude-switched-models-in-your-conversation-with-opus-models)). 이미 만든 작업은 작업 이름 옆 메뉴의 **Edit** 에서 바꿉니다.
+  - Fable 은 요금제에 따라 추가 요금(usage credits)으로 잡혀 작업이 꺼질 수 있습니다.
   - **Team·Enterprise** 요금제에서 `GitHub access is required for Claude Code cloud sessions` 가 나오면 조직 관리자가 GitHub 커넥터를 아직 켜지 않은 것입니다. 켠 뒤에 [Claude Code](https://claude.ai/code)를 새로 고칩니다. 그래도 안 되면 [Claude Code 관리 설정](https://claude.ai/admin-settings/claude-code)의 **Cloud sessions** 도 켜져 있는지 물어봅니다.
 - **Gemini**
   - **Automations** 를 쓸 수 없다고 나오면 요금제를 봅니다. 무료와 Google AI Plus 에서는 예약할 수 없습니다. 회사·학교 계정으로는 GitHub 를 연결할 수 없습니다.
