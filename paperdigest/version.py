@@ -5,5 +5,5 @@ VERSION 과 CODE 는 손으로 고치지 않는다. 프로그램(paperdigest/)�
 """
 
 VERSION = "2027-01-01"
-CODE = "d6d53abadcee"                       # 그날의 프로그램인지 알아보는 지문
+CODE = "af483383d205"                       # 그날의 프로그램인지 알아보는 지문
 CONTACT = "willowyu99@gmail.com"            # 만든 사람이 공개하기로 한 주소. 저장소에 적는 메일 주소는 이것 하나뿐이다

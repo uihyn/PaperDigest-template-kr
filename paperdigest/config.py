@@ -21,8 +21,9 @@ WEEKDAYS = {
     "토": 5, "토요일": 5, "sat": 5, "saturday": 5,
     "일": 6, "일요일": 6, "sun": 6, "sunday": 6,
 }
+PERIODIC = ("weekly", "monthly", "quarterly", "halfyearly", "yearly")      # 정기 메일: config.toml 의 표 이름이자 Config 의 칸 이름
 # 한 통의 최대 논문 수(max_papers)를 정하려는 사람에게 권하는 수. 처음에는 제한이 없다 (설치 페이지의 lib.js 도 같은 수)
-SUGGESTED = {"daily": 15, "weekly": 5, "monthly": 10, "quarterly": 10}
+SUGGESTED = {"daily": 15, "weekly": 5, "monthly": 10, "quarterly": 10, "halfyearly": 15, "yearly": 20}
 
 
 class ConfigError(ValueError):
@@ -35,6 +36,7 @@ class PeriodConfig:
     min_picks: int = 2                     # AI 가 요약할 꼭 볼 논문의 수. config.toml 의 papers = "2-5"
     max_picks: int = 5
     max_papers: int = 0                    # 한 통에 실을 최대 논문 수 (제목만 보이는 논문까지). 0 이면 제한 없음
+    only_must_read: bool = False           # 꼭 볼 논문(must_read_score 이상)만 싣는 메일인지. 아니면 다른 논문도 제목으로 싣고, 모자라면 min_picks 까지 채운다
 
     @property
     def count_label(self) -> str:
@@ -63,8 +65,11 @@ class Config:
     daily_summaries: int = 10              # 매일 메일에서 AI 가 요약할 최대 편수 (0 이면 요약 없이 초록 발췌만)
     weekly_day: int = 0
     weekly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 2, 5))
-    monthly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 3, 10))
-    quarterly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 10, 10))
+    # 월간부터는 그 기간의 꼭 볼 논문만 (사용자 요청, 2027-01-01). 요약 카드는 10편까지: 더 많으면 Gmail 이 긴 메일의 뒤를 자른다 (약 102KB)
+    monthly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 10, 10, only_must_read=True))
+    quarterly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 10, 10, only_must_read=True))
+    halfyearly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 10, 10, only_must_read=True))
+    yearly: PeriodConfig = field(default_factory=lambda: PeriodConfig(True, 10, 10, only_must_read=True))
     must_read_score: int = 7
     wait_until: dt.time = dt.time(18, 0)
     review_candidates: int = 40
@@ -94,9 +99,9 @@ class Config:
         if kind == "daily":     # 최소 편수 없음: 요약할 만한 논문이 없으면 요약도 없다
             rule = PeriodConfig(self.daily_reviewed, 0, self.daily_summaries, self.daily_max_papers)
         else:
-            rule = {"weekly": self.weekly, "monthly": self.monthly, "quarterly": self.quarterly}[kind]
+            rule = getattr(self, kind)
         most = rule.max_papers or rule.max_picks
-        return replace(rule, min_picks=min(rule.min_picks, most), max_picks=min(rule.max_picks, most))
+        return replace(rule, min_picks=0 if rule.only_must_read else min(rule.min_picks, most), max_picks=min(rule.max_picks, most))
 
     @property
     def daily_reviewed(self) -> bool:
@@ -198,11 +203,13 @@ def parse(text: str, workflow: Path | None = None) -> Config:
     if "summaries" in daily:
         cfg.daily_summaries = _int(daily["summaries"], "daily.summaries", 0, 30)
 
-    for kind in ("weekly", "monthly", "quarterly"):
+    for kind in PERIODIC:
         sec = raw.get(kind, {})
         pc = getattr(cfg, kind)
         if "enabled" in sec:
             pc.enabled = _bool(sec["enabled"], f"{kind}.enabled")
+        if "only_must_read" in sec:
+            pc.only_must_read = _bool(sec["only_must_read"], f"{kind}.only_must_read")
         if "max_papers" in sec:
             pc.max_papers = _int(sec["max_papers"], f"{kind}.max_papers", 0, 100)
         if "papers" in sec:

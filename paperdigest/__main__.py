@@ -89,10 +89,14 @@ def describe_settings(cfg: Config, ints: Interests) -> list[str]:
     if cfg.enabled("weekly"):
         day = weekday_name(cfg.weekly_day)
         parts.append(say(f"주간 {day}요일 {cfg.period('weekly').papers_label}", f"weekly on {day}, {cfg.period('weekly').papers_label}"))
-    if cfg.enabled("monthly"):
-        parts.append(say(f"월간 1일 {cfg.period('monthly').papers_label}", f"monthly on the 1st, {cfg.period('monthly').papers_label}"))
-    if cfg.enabled("quarterly"):
-        parts.append(say(f"분기 {cfg.period('quarterly').papers_label}", f"quarterly, {cfg.period('quarterly').papers_label}"))
+    for kind in periods.MONTHS:
+        if cfg.enabled(kind):
+            names = {"monthly": ("월간 1일", "monthly on the 1st")}.get(kind) or periods.KIND_NAMES[kind]
+            count = cfg.period(kind).papers_label
+            parts.append(say(f"{names[0]} {count}", f"{names[1].lower()}, {count}"))
+    only = [say(*periods.KIND_NAMES[kind]) for kind in periods.KINDS if cfg.enabled(kind) and cfg.period(kind).only_must_read]
+    if only:
+        parts.append(say(f"꼭 볼 논문만 싣는 메일 {'·'.join(only)}", f"must-read papers only: {', '.join(only).lower()}"))
     limits = ", ".join(say(f"{korean} {most}편", f"{english.lower()} {most}") for kind, (korean, english) in periods.KIND_NAMES.items()
                        if cfg.enabled(kind) and (most := cfg.period(kind).max_papers))
     parts.append(say(f"한 통의 최대 논문 수 {limits or '제한 없음'}", f"most papers in one mail: {limits or 'no limit'}"))
@@ -433,10 +437,11 @@ def cmd_review(repo: Path, sub: str, period_id: str | None) -> int:
     except ValueError as e:
         print(f"✘ {e}")
         return 2
-    sections = review.build_sections(store, cfg, ints, period)
+    sections = review.build_sections(store, cfg, ints, period, fresh=review.drafts(repo))
     if not sections:
-        print(say(f"{period.id}: 이 기간에 모은 관심 논문이 없어 요약할 것이 없습니다.",
-                  f"{period.id}: no matches were collected in this period, so there is nothing to summarize."))
+        print(say(f"{period.id}: 이 기간에 모은 관심 논문이 없거나 더 짧은 기간의 메일과 똑같아 요약할 것이 없습니다.",
+                  f"{period.id}: no matches were collected in this period, or they are the same as in a shorter mail, so there is "
+                  "nothing to summarize."))
         return 0
     path = review.review_file(repo, period.id)
     if sub == "start":

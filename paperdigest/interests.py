@@ -7,7 +7,7 @@
                                      이름: 용어, 용어 … [(함께: 낱말, …)]   ← 메일에 '이름'으로 보임
     ## 주목 저자     한 줄에 한 명:  Craig C. Mello  또는  Mello CC  [(함께: 낱말, …)]
     ## 제외어        한 줄에 하나:   용어[, 용어 …] [(예외: 낱말, …)]
-    ## 받을 메일     (테마에서, 선택) 매일 / 주간 / 월간 / 분기 / 전부
+    ## 받을 메일     (테마에서, 선택) 매일 / 주간 / 월간 / 분기 / 반기 / 연간 / 전부
 
     # 테마: 이름     여기부터 새 테마. 첫 테마 줄 위에 적은 것은 모든 테마에 공통.
 
@@ -26,11 +26,12 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .config import PERIODIC
 from .lang import say
 
-MAIL_KINDS = ("daily", "weekly", "monthly", "quarterly")
+MAIL_KINDS = ("daily", *PERIODIC)
 MAIL_NAMES = {"daily": ("매일", "daily"), "weekly": ("주간", "weekly"), "monthly": ("월간", "monthly"),
-              "quarterly": ("분기", "quarterly")}
+              "quarterly": ("분기", "quarterly"), "halfyearly": ("반기", "half-yearly"), "yearly": ("연간", "yearly")}
 
 
 def interests_file() -> str:
@@ -133,6 +134,8 @@ _MAIL_WORDS = {
     "주간": {"weekly"}, "매주": {"weekly"}, "weekly": {"weekly"}, "주간주목논문": {"weekly"},
     "월간": {"monthly"}, "매달": {"monthly"}, "매월": {"monthly"}, "monthly": {"monthly"}, "월간주목논문": {"monthly"},
     "분기": {"quarterly"}, "quarterly": {"quarterly"}, "분기주목논문": {"quarterly"},
+    "반기": {"halfyearly"}, "반년": {"halfyearly"}, "6개월": {"halfyearly"}, "halfyearly": {"halfyearly"}, "반기주목논문": {"halfyearly"},
+    "연간": {"yearly"}, "매년": {"yearly"}, "1년": {"yearly"}, "yearly": {"yearly"}, "연간주목논문": {"yearly"},
     "전부": set(MAIL_KINDS), "모두": set(MAIL_KINDS), "all": set(MAIL_KINDS),
     "없음": set(), "none": set(),
 }
@@ -289,9 +292,9 @@ def parse(text: str, source: str = "") -> Interests:
                 if w in _MAIL_WORDS:
                     kinds |= _MAIL_WORDS[w]
                 elif w and w not in _MAIL_FILLER:
-                    warnings.append(say(f"{_where(source, n)}: '{w}' 은(는) 모르는 메일 종류입니다 (매일·주간·월간·분기·전부).",
+                    warnings.append(say(f"{_where(source, n)}: '{w}' 은(는) 모르는 메일 종류입니다 (매일·주간·월간·분기·반기·연간·전부).",
                                         f"{_where(source, n)}: unknown kind of mail '{w}' (use daily, weekly, monthly, "
-                                        "quarterly or all)."))
+                                        "quarterly, half-yearly, yearly or all)."))
             cur.mails = kinds
         elif section == "queries" and not warned_queries:
             warnings.append(say(f"{_where(source, n)}: 'PubMed 검색식'은 이제 쓰지 않습니다. 같은 뜻을 키워드나 주목 저자 줄의 "

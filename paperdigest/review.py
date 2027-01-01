@@ -1,4 +1,4 @@
-"""일일 메일과 정기 메일(주간·월간·분기)의 평가·요약을 AI 와 주고받는다 (AI 의 API 없이, 각자 쓰는 구독이나 무료 채팅으로).
+"""일일 메일과 정기 메일(주간·월간·분기·반기·연간)의 평가·요약을 AI 와 주고받는다 (AI 의 API 없이, 각자 쓰는 구독이나 무료 채팅으로).
 
 저장소에서 명령을 돌릴 수 있는 AI(Claude 예약 작업, Gemini 의 Antigravity 등)는 이렇게 일한다 (.claude/skills/paper-review/SKILL.md):
 
@@ -33,14 +33,14 @@ from .config import Config, PeriodConfig
 from .interests import Interests, Profile
 from .lang import many, say
 from .match import score_text
-from .models import Paper
+from .models import Paper, normalize_title
 from .periods import Period, show_date
 from .store import DATA_BRANCH, MAIN_BRANCH, Store, commit_onto, git, git_bytes
 
 log = logging.getLogger(__name__)
 
 REVIEW_DIR = "review"
-FILL_FLOOR = 4          # 정기 메일에서 최소 편수를 채울 때도 이 점수 아래는 고르지 않는다. 일일 메일은 이 점수부터 요약한다
+FILL_FLOOR = 4          # 주간 메일에서 최소 편수를 채울 때도 이 점수 아래는 고르지 않는다. 일일 메일은 이 점수부터 요약한다
 BASES = ("full_text", "abstract")
 SUMMARY_KEYS = ("basis", "conclusions", "results", "relevance")
 AI_NAMES = {"Claude": ("claude", "anthropic"), "ChatGPT": ("gpt", "codex", "openai"),
@@ -79,9 +79,11 @@ class Section:
     period: Period
     profile: Profile
     candidates: list[Paper]
-    earlier_scores: dict[str, dict] = field(default_factory=dict)      # 앞선 메일(일일·주간·월간)에서 매긴 점수
+    earlier_scores: dict[str, dict] = field(default_factory=dict)      # 앞선(더 짧은 기간의) 메일에서 매긴 점수
     earlier_summaries: dict[str, dict] = field(default_factory=dict)   # 앞선 메일에서 쓴 요약
     full_text: set[str] = field(default_factory=set)                   # 전문을 받아 둔 후보
+    total: int = 0                                                     # 이 기간에 모은 논문 모두 (후보는 그 일부일 수 있다)
+    same_as: Period | None = None                                      # 논문이 똑같아 이 메일 대신 보내는 더 짧은 메일 (그때 후보는 비어 있다)
 
     @property
     def theme(self) -> str:
@@ -93,16 +95,16 @@ class Section:
 
 
 def _breadth(pid: str) -> tuple[int, str]:
-    """메일 이름을 좁게 견준 것부터 늘어놓는 차례: 일일 < 주간 < 월간 < 분기."""
+    """메일 이름을 좁게 견준 것부터 늘어놓는 차례: 일일 < 주간 < 월간 < 분기 < 반기 < 연간."""
     kind, _, day = pid.partition("-")
     return periods.KINDS.index(kind) if kind in periods.KINDS else -1, day
 
 
-def _earlier(store: Store, theme: str, before: str) -> tuple[dict[str, dict], dict[str, dict]]:
+def _earlier(reviews: list[tuple[str, dict]], theme: str, before: str) -> tuple[dict[str, dict], dict[str, dict]]:
     """앞선 메일의 점수와 요약. 같은 논문이 여럿에 있으면 더 넓게 견준 쪽을 쓴다."""
     scores: dict[str, dict] = {}
     summaries: dict[str, dict] = {}
-    for pid, data in sorted(store.reviews(), key=lambda x: _breadth(x[0])):
+    for pid, data in sorted(reviews, key=lambda x: _breadth(x[0])):
         if pid == before:
             continue
         for sec in data.get("sections", []):
@@ -124,30 +126,63 @@ def section_data(data: dict | None, theme: str) -> dict | None:
         if isinstance(secs, list) else None
 
 
-def build_section(store: Store, cfg: Config, profile: Profile, period: Period, data: dict | None = None) -> Section:
+def drafts(repo: Path) -> list[tuple[str, dict]]:
+    """작업 폴더에서 방금 쓴 요약 (기록으로 옮겨지기 전). 1월 1일처럼 여러 메일을 잇달아 요약할 때, 앞 메일의 점수와 요약을 다음 메일이 이어 쓴다."""
+    out = []
+    for path in sorted((repo / REVIEW_DIR).glob("*.json")):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            continue
+        if isinstance(data, dict) and isinstance(data.get("sections"), list) and all(isinstance(s, dict) for s in data["sections"]):
+            out.append((path.stem, data))
+    return out
+
+
+def _once(papers: list[Paper]) -> list[Paper]:
+    """프리프린트가 같은 기간에 학술지에도 실렸으면 학술지 논문만 남긴다 (긴 기간의 메일에 같은 연구가 두 번 실리지 않게)."""
+    published = {normalize_title(p.title) for p in papers if not p.preprint}
+    return [p for p in papers if not (p.preprint and normalize_title(p.title) in published)]
+
+
+def _same_mail(cfg: Config, profile: Profile, period: Period, papers: list[Paper]) -> Period | None:
+    """같은 날 받는 더 짧은 메일(월간부터) 가운데 논문이 이 메일과 똑같은 것. 프로그램을 쓰기 시작한 지 얼마 안 되면 지난달의 논문이
+    지난 분기, 지난 반기, 지난해의 논문 전부라서, 같은 메일이 여러 통 가지 않게 짧은 것 하나만 보낸다."""
+    shorter = periods.KINDS[periods.KINDS.index("monthly"):periods.KINDS.index(period.kind)]
+    return next((x for x in periods.due_on(period.send_date, cfg)
+                 if x.kind in shorter and x.kind in profile.mails and papers and all(x.contains(p.day) for p in papers)), None)
+
+
+def build_section(store: Store, cfg: Config, profile: Profile, period: Period, data: dict | None = None,
+                  fresh: list[tuple[str, dict]] | None = None) -> Section:
     """이 메일의 후보. data(이미 쓴 review 파일)를 주면 거기서 평가한 논문은 꼭 넣는다
-    (평가한 뒤에 다른 요약이 도착해 후보 순위가 달라져도 고른 논문이 바뀌지 않게)."""
-    papers = [p for p in store.papers(period.start, period.end) if profile.name in p.themes]
+    (평가한 뒤에 다른 요약이 도착해 후보 순위가 달라져도 고른 논문이 바뀌지 않게). fresh 는 아직 기록에 없는 다른 메일의 요약(drafts)."""
+    papers = _once([p for p in store.papers(period.start, period.end) if profile.name in p.themes])
     papers.sort(key=lambda p: (-p.match(profile.name).score, p.day, p.key))
-    scores, summaries = ({}, {}) if period.kind == "daily" else _earlier(store, profile.name, period.id)
-    scored = sorted((p for p in papers if p.key in scores), key=lambda p: (-scores[p.key]["score"], p.key))
+    if same := _same_mail(cfg, profile, period, papers):
+        return Section(period, profile, [], total=len(papers), same_as=same)
+    scores, summaries = ({}, {}) if period.kind == "daily" else _earlier(store.reviews() + (fresh or []), profile.name, period.id)
+    scored = sorted((p for p in papers if p.key in scores), key=lambda p: -scores[p.key]["score"])      # 같은 점수면 관심사 점수 순 그대로
     unscored = [p for p in papers if p.key not in scores][:cfg.review_candidates]
-    limit = cfg.review_candidates if period.kind == "weekly" else max(cfg.period(period.kind).max_picks * 3, 20)
+    rule = cfg.period(period.kind)
+    limit = max(cfg.review_candidates, rule.max_picks * 3)
+    if rule.only_must_read:            # 꼭 볼 논문은 아무리 많아도 빠뜨리지 않는다
+        limit = max(limit, sum(scores[p.key]["score"] >= cfg.must_read_score for p in scored))
     chosen = scored[:limit] + unscored
     reviewed = (section_data(data, profile.name) or {}).get("scores") or {}
     have = {p.key for p in chosen}
     chosen += [p for p in papers if p.key in reviewed and p.key not in have]
     return Section(period, profile, chosen, earlier_scores=scores, earlier_summaries=summaries,
-                   full_text={p.key for p in chosen if store.has_fulltext(p.key)})
+                   full_text={p.key for p in chosen if store.has_fulltext(p.key)}, total=len(papers))
 
 
 def build_sections(store: Store, cfg: Config, interests: Interests, period: Period,
-                   data: dict | None = None) -> list[Section]:
+                   data: dict | None = None, fresh: list[tuple[str, dict]] | None = None) -> list[Section]:
     out = []
     for profile in interests.profiles:
         if period.kind not in profile.mails:
             continue
-        sec = build_section(store, cfg, profile, period, data)
+        sec = build_section(store, cfg, profile, period, data, fresh)
         if sec.candidates:
             out.append(sec)
     return out
@@ -172,12 +207,19 @@ def _ranked(section: Section, scores: dict[str, int]) -> list[str]:
 
 
 def choose(section: Section, scores: dict[str, int], rule: PeriodConfig, threshold: int) -> list[str]:
-    """점수대로 꼭 볼 논문: 기준 이상을 최대 편수까지, 모자라면 다음 점수 순으로 최소 편수까지 (FILL_FLOOR 이상만)."""
+    """점수대로 꼭 볼 논문: 기준 이상을 최대 편수까지, 모자라면 다음 점수 순으로 최소 편수까지 (FILL_FLOOR 이상만).
+    꼭 볼 논문만 싣는 메일은 최소 편수가 0 이라 채우지 않는다."""
     ranked = _ranked(section, scores)
     picks = [k for k in ranked if scores[k] >= threshold][:rule.max_picks]
     if len(picks) < rule.min_picks:   # 기준 이상이 모자라면 (점수 순이라 기준 이상은 이미 앞에 있음)
         picks = [k for k in ranked if scores[k] >= FILL_FLOOR][:rule.min_picks]
     return picks
+
+
+def could_be_picked(period: Period, cfg: Config) -> int:
+    """앞선 점수가 이만큼은 되어야 이번 메일에서 요약할 논문이 될 수 있다 (그 아래는 읽을거리를 주지 않는다).
+    꼭 볼 논문만 싣는 메일은 기준 바로 아래부터: 그 기간 전체와 견줘 올릴 수 있는 논문까지."""
+    return cfg.must_read_score - 1 if cfg.period(period.kind).only_must_read else FILL_FLOOR
 
 
 def related_floor(cfg: Config) -> int:
@@ -201,6 +243,14 @@ def scores_of(sec_data: dict) -> dict[str, int]:
         if isinstance(v, dict) and isinstance(v.get("score"), int) and not isinstance(v.get("score"), bool) and not skipped(v):
             out[key] = v["score"]
     return out
+
+
+def with_earlier(section: Section, sec_data: dict) -> dict:
+    """정기 메일에 실을 평가: 이 메일의 평가에 없는 후보(그 뒤에 후보가 됐거나 AI 가 건너뛴 논문)는 앞선 메일의 점수와 요약으로 채운다."""
+    rated, earlier, written = scores_of(sec_data), section.earlier_scores, section.earlier_summaries
+    missing = [p.key for p in section.candidates if p.key in earlier and p.key not in rated]
+    return dict(sec_data, scores={**(sec_data.get("scores") or {}), **{k: earlier[k] for k in missing}},
+                summaries={**{k: _carried(written[k]) for k in missing if k in written}, **(sec_data.get("summaries") or {})})
 
 
 def skipped(cell: object) -> bool:
@@ -331,7 +381,11 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
                 notes.append(say(f"{name}{key}: 요약할 논문으로 뽑히지 않아 이 요약은 메일에 나오지 않습니다.",
                                  f"{name}{key}: not picked for a summary, so this summary will not appear in the mail."))
         topics = sd.get("topics")
-        if len(cand_keys) >= 2 and not daily:     # 일일 메일에는 핵심 주제가 없다
+        groupable = cand_keys
+        if cfg.period(sec.period.kind).only_must_read:     # 싣는 논문으로만 묶는다. 이미 온 요약은 그 밖의 논문이 섞였어도 받고, 메일에서 뺀다
+            must_read = [k for k in cand_keys if scores[k] >= cfg.must_read_score]
+            groupable = must_read if fill or len(must_read) < 2 else cand_keys
+        if len(groupable) >= 2 and not daily:     # 일일 메일에는 핵심 주제가 없다
             if not isinstance(topics, list) or not 1 <= len(topics) <= 5:
                 problems.append(say(f"{name}topics(핵심 주제)를 2~4개 쓰세요 (최대 5개).",
                                     f"{name}Write 2–4 topics (key topics), 5 at most."))
@@ -343,10 +397,12 @@ def validate(data: dict, sections: list[Section], cfg: Config, fill: bool = Fals
                                             f"{name}topics, no. {i}: fill in name and summary (one or two sentences)."))
                         continue
                     refs = t.get("papers") or []
-                    if not isinstance(refs, list) or not refs or any(r not in cand_keys for r in refs):
-                        problems.append(say(f"{name}topics {i}번째: papers 에 이 주제에 속한 후보 id 를 적으세요.",
-                                            f"{name}topics, no. {i}: list the ids of the candidates that belong to this "
-                                            "topic in papers."))
+                    if not isinstance(refs, list) or not refs or any(r not in groupable for r in refs):
+                        problems.append(say(f"{name}topics {i}번째: papers 에 이 주제에 속한 {'후보' if groupable is cand_keys else '꼭 볼 논문'} id 를 "
+                                            "적으세요.",
+                                            f"{name}topics, no. {i}: list the ids of the "
+                                            f"{'candidates' if groupable is cand_keys else 'must-read papers'} that belong to "
+                                            "this topic in papers."))
         if fill:
             sd["picks"] = picks
     if not problems and sections and not any(scores_of(s) for s in by_theme.values()):
@@ -751,6 +807,15 @@ def _rule_text(sec: Section, cfg: Config) -> str:
                    f"of score ({rule.count_label}). {cfg.must_read_score} points or more is a 'must-read paper' (5 main results). "
                    f"Keep the others short, with 3 main results. Papers under {floor} points without an author to follow only "
                    "show their score and reason at the bottom of the mail. The program does the picking, by score.")
+    if rule.only_must_read:
+        return say(f"[꼭 볼 논문 규칙] 이 메일에는 {cfg.must_read_score}점 이상인 논문만 실립니다. 점수 높은 순으로 {rule.count_label} 요약하고, "
+                   "그보다 많으면 나머지는 제목과 이유만 싣습니다. 모자라도 채우지 않으니, 편수를 맞추려고 점수를 올리지 마세요. 핵심 주제도 "
+                   f"{cfg.must_read_score}점 이상인 논문으로만 묶습니다 (2편이 안 되면 쓰지 않음). 고르는 일은 프로그램이 점수로 합니다.",
+                   f"[Must-read papers] This mail holds only papers with {cfg.must_read_score} points or more. In order of score, "
+                   f"{rule.papers_label} get a summary, and any further ones are listed with their title and reason. Nothing is "
+                   "added when there are few, so do not raise a score to fill the mail. Group only papers with "
+                   f"{cfg.must_read_score} points or more in the key topics, too (none if there are fewer than 2). The program "
+                   "does the picking, by score.")
     return say(f"[꼭 볼 논문 규칙] {rule.count_label}: {cfg.must_read_score}점 이상을 점수 높은 순으로 최대 "
                f"{rule.max_picks}편, 모자라면 {FILL_FLOOR}점 이상에서 다음 점수 순으로 {rule.min_picks}편까지 채움. "
                "고르는 일은 프로그램이 점수로 합니다.",
@@ -759,8 +824,8 @@ def _rule_text(sec: Section, cfg: Config) -> str:
                f"{rule.min_picks}. The program does the picking, by score.")
 
 
-def _earlier_lines(sec: Section, store: Store, p: Paper) -> list[str]:
-    """앞선 메일에서 평가한 후보 하나: 점수·이유·결론. 새로 읽어야 할 것이 있으면 그것도."""
+def _earlier_lines(sec: Section, store: Store, p: Paper, floor: int) -> list[str]:
+    """앞선 메일에서 평가한 후보 하나: 점수·이유·결론. 새로 읽어야 할 것이 있으면 그것도 (floor 점 이상만)."""
     e = sec.earlier_scores[p.key]
     s = sec.earlier_summaries.get(p.key)
     lines = [say(f"- {p.key} · {e['score']}점 ({e['from']}) · {p.title} — {e['reason']}",
@@ -775,7 +840,7 @@ def _earlier_lines(sec: Section, store: Store, p: Paper) -> list[str]:
                              "고친 뒤 basis 를 \"full_text\" 로 바꾸세요.",
                              f"    The full text came in later: {_full_text_line(store, p.key)}. If this becomes a must-read "
                              "paper, read the file, revise the summary and change basis to \"full_text\"."))
-    elif e["score"] >= FILL_FLOOR:      # 아직 요약이 없는 논문: 꼭 볼 논문이 될 수 있으니 읽을거리를 준다
+    elif e["score"] >= floor:           # 아직 요약이 없는 논문: 꼭 볼 논문이 될 수 있으니 읽을거리를 준다
         if p.key in sec.full_text:
             lines.append(say(f"    전문: {_full_text_line(store, p.key)}, 이 파일을 읽으세요",
                              f"    Full text: {_full_text_line(store, p.key)}, please read this file"))
@@ -798,7 +863,7 @@ def describe(sec: Section, store: Store, cfg: Config) -> str:
                           f"[Candidates already scored in earlier mails: {len(earlier)}] Their scores are filled in. Compare "
                           "them across this whole period and change only the scores that need it.")]
         for p in earlier:
-            lines += _earlier_lines(sec, store, p)
+            lines += _earlier_lines(sec, store, p, could_be_picked(sec.period, cfg))
     lines += ["", say(f"[새로 평가할 후보 {len(fresh)}편]", f"[New candidates to rate: {len(fresh)}]")]
     for i, p in enumerate(fresh, 1):
         m = p.match(sec.theme)

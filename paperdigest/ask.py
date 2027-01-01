@@ -56,7 +56,13 @@ class Ask:
 def attachment(store: Store, cfg: Config, mails: Mails) -> Ask:
     """메일 하나(테마 하나)의 첨부 파일. 매일 메일을 며칠 놓쳤으면 mails 가 날마다 하나씩이다."""
     last, sections = mails[-1]
-    mail_words = say(*SAY_MAIL)
+    mail_words, must = say(*SAY_MAIL), cfg.must_read_score
+    rest = (say(f"마지막에 요약하지 않은 {must}점 이상 논문이 있으면 표(제목, 점수, 한 줄 이유)로 정리합니다. {must}점 미만인 논문은 편수만 적습니다.",
+                f" with a table of the papers with {must} points or more that you did not summarize, if there are any (title, score, "
+                f"one-line reason). For papers under {must} points, give only how many there are.")
+            if cfg.period(last.kind).only_must_read else
+            say("마지막에 고르지 않은 논문을 표(제목, 점수, 한 줄 이유)로 정리합니다.",
+                " with a table of the papers you did not pick (title, score, one-line reason)."))
     when = say(" ~ ", " – ").join(dict.fromkeys((mails[0][0].range_label, last.range_label)))
     text = "\n".join([
         say(f"# 논문 평가·요약 부탁 · {last.mail_name} · {when}", f"# Rate and summarize papers · {last.mail_name} · {when}"), "",
@@ -76,10 +82,8 @@ def attachment(store: Store, cfg: Config, mails: Mails) -> Ask:
             "'not peer reviewed'), date, link"),
         say("   - 핵심 결론 / 주요 결과 / 내 연구와의 관련성 / 평가(한 줄 이유)",
             "   - Key conclusions / Main results / Relevance to your research / Assessment (the one-line reason)"),
-        say("   " + ("그다음 핵심 주제를 쓰고, " if _periodic(mails) else "")
-            + "마지막에 고르지 않은 논문을 표(제목, 점수, 한 줄 이유)로 정리합니다.",
-            "   " + ("Then write the key topics, and end" if _periodic(mails) else "End")
-            + " with a table of the papers you did not pick (title, score, one-line reason)."),
+        say("   그다음 핵심 주제를 쓰고, " if _periodic(mails) else "   ",
+            "   Then write the key topics, and end" if _periodic(mails) else "   End") + rest,
         say(f"3. 이어서 사용자가 '{mail_words}' 라고 하면, 같은 내용을 '답의 모양'대로 JSON 으로 바꿔 코드 상자 하나에 넣어 줍니다. 상자 밖에는 "
             "아무것도 쓰지 않습니다.",
             f"3. If the user then says '{mail_words}', turn the same content into JSON in the 'Answer format' and put "
@@ -183,6 +187,12 @@ class _Body:
                        f"{must}점 이상은 주요 결과 5개, 나머지는 3개로 짧게.",
                        f"papers with {floor} points or more, and papers with an 'Author to follow' line, in order of score "
                        f"({rule.count_label}). {must} points or more get 5 main results. Keep the others short, with 3.")
+        if rule.only_must_read:
+            return say(f"{must}점 이상만, 점수 높은 순으로 {rule.count_label}. 모자라도 채우지 않고, 편수를 맞추려고 점수를 올리지 않습니다. 주요 결과는 5개. "
+                       f"{must}점 미만인 논문은 메일에 실리지 않습니다.",
+                       f"only papers with {must} points or more, in order of score ({rule.count_label}). Do not fill it up when there "
+                       f"are few, and do not raise a score to reach a number. 5 main results each. Papers under {must} points do not "
+                       "appear in the mail.")
         return say(f"{must}점 이상을 점수 높은 순으로 최대 {rule.max_picks}편. 모자라면 {review.FILL_FLOOR}점 이상에서 다음 점수 순으로 "
                    f"{rule.min_picks}편까지 채웁니다. 주요 결과는 5개.",
                    f"up to {many(rule.max_picks, 'paper')} with {must} points or more, in order of score. If there are too few, add "
@@ -211,6 +221,7 @@ class _Body:
                      "papers": ids[:2]}
             return text + (f', "topics": {rows([topic])}' if period.kind != "daily" else "")
 
+        names = ", ".join(f"`{period.id}`" for period, _ in self.mails if self.cfg.period(period.kind).only_must_read)
         shown = [example(period, sections) for period, sections in self.mails]
         body = shown[0] if len(shown) == 1 else '"mails": [\n {' + "},\n {".join(shown) + "}]"
         sections = [sec for _, sections in self.mails for sec in sections]
@@ -232,6 +243,9 @@ class _Body:
                   if any(sec.earlier_scores for sec in sections) else []),
                 *([say("- `topics`(핵심 주제)는 일일 메일에는 쓰지 않습니다.",
                        "- Do not write `topics` (key topics) for the daily mail.")] if _periodic(self.mails) else []),
+                *([say(f"- {names} 의 `topics` 에는 {self.cfg.must_read_score}점 이상인 논문만 넣습니다 (2편이 안 되면 `topics` 를 쓰지 않습니다).",
+                       f"- In {names}, put only papers with {self.cfg.must_read_score} points or more in `topics` (leave `topics` "
+                       "out if there are fewer than 2).")] if names else []),
                 *([say("- 테마를 나눈 관심사라 논문과 핵심 주제마다 `theme` 을 적습니다. 테마마다 그 테마의 '내 연구'만 기준으로 평가합니다.",
                        "- These interests are split into themes, so write `theme` for every paper and key topic. Rate each "
                        "theme only against that theme's 'My research'.")]
@@ -261,7 +275,7 @@ class _Body:
                                  f"- {p.key} · {e['score']} points · {p.title} · {e['reason']}"))
                 if s:
                     lines.append(say("    앞선 결론: ", "    Earlier conclusions: ") + " / ".join(s["conclusions"]))
-                elif e["score"] >= review.FILL_FLOOR:       # 아직 요약이 없어 이번에 새로 써야 할 수 있다
+                elif e["score"] >= review.could_be_picked(period, self.cfg):       # 아직 요약이 없어 이번에 새로 써야 할 수 있다
                     lines += [f"    {x}" for x in self.reading(sec, p)]
         if fresh:
             lines += ["", say(f"[새로 평가할 후보 {len(fresh)}편]", f"[New candidates to rate: {len(fresh)}]")]

@@ -25,7 +25,7 @@ log = logging.getLogger("paperdigest")
 
 CROSSREF_API = "https://api.crossref.org/works"
 CROSSREF_REST = 1.0      # Crossref 에 잇달아 물을 때 쉬는 초 (키 없이 쓰면 한 번에 하나씩, 너무 빠르면 429)
-RECENT_DAYS = 100        # 모은 지 이만큼 안 된 논문만 채운다 (분기 메일까지)
+RECENT_DAYS = 100        # 모은 지 이만큼 안 된 논문만 채운다 (더 지난 논문은 모은 때부터 날마다 찾아본 것이라 다시 묻지 않는다)
 ASK_DAYS = 3             # 물어봐도 소속이 없던 논문은 이만큼 다른 날에 다시 묻고 그만둔다
 
 Stop = Callable[[], bool]

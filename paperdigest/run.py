@@ -49,7 +49,7 @@ FULLTEXT_BUDGET = 8 * 60                   # 한 번 실행에서 전문 받기�
 FULLTEXT_MARGIN = 3 * 60                   # 보내는 시각 앞에서는 이만큼 남기고 멈춘다 (매일 메일이 늦지 않게)
 DETAILS_BUDGET = 3 * 60                    # 한 번 실행에서 저자 소속·학술지 IF 찾기에 쓸 최대 초
 DETAILS_BUDGET_LATE = 60                   # 메일 보낼 시각이 코앞이거나 지났으면 이만큼만
-PMCID_DAYS = 100                           # 모은 지 이만큼 안 된 논문은 PMC 번호가 생겼는지 다시 본다 (분기 메일까지)
+PMCID_DAYS = 100                           # 모은 지 이만큼 안 된 논문은 PMC 번호가 생겼는지 날마다 다시 본다 (분기 메일까지. 더 긴 메일은 받기 전날과 받는 날에)
 
 
 def collect_from(send_at: dt.datetime) -> dt.datetime:
@@ -308,7 +308,9 @@ def refresh_pmcids(ctx: Context) -> None:
     """모은 뒤에 PMC 번호가 생긴 논문을 찾아 기록에 더한다 (하루 한 번). 학술지 논문은 모은 날에는 번호가 없다가 며칠 안에
     공개 전문이 올라오는 일이 많다. 번호가 있으면 전문을 받을 수 있고 메일에 '전문 (PMC)' 링크도 붙는다."""
     tries = _tries(ctx)
-    papers = [p for p in ctx.store.recent(PMCID_DAYS) if p.pmid and not p.pmcid]
+    due = periods.recent(ctx.today, ctx.cfg, back=0, ahead=1)
+    days = max([PMCID_DAYS, *((ctx.today - period.start).days for period in due)])
+    papers = [p for p in ctx.store.recent(days) if p.pmid and not p.pmcid]
     if not papers or tries.get("PMC", 0) >= FULLTEXT_TRIES:
         return
     try:
@@ -404,8 +406,13 @@ def send_periodic(ctx: Context, force: bool) -> None:
             label = say(f"{period.name} 메일", f"{period.name} mail") + f" {period.id}" + (f" · {profile.name}" if profile.name else "")
             if not sec.candidates:
                 status[profile.name] = {"mode": "empty", "at": ctx.now.isoformat(timespec="minutes")}
-                ctx.note(say(f"{label}: 이 기간에 관심 논문이 없어 보내지 않음", f"{label}: no matches in this period, so nothing was sent"))
-                ctx.commit(say(f"{period.id}: 관심 논문 없음", f"{period.id}: no matches"))
+                if sec.same_as:
+                    shorter = sec.same_as.name
+                    ctx.note(say(f"{label}: {shorter} 메일과 논문이 똑같아 보내지 않음", f"{label}: the same papers as in the {shorter.lower()} mail, so nothing was sent"))
+                    ctx.commit(say(f"{period.id}: {shorter} 메일과 같음", f"{period.id}: same as the {shorter.lower()} mail"))
+                else:
+                    ctx.note(say(f"{label}: 이 기간에 관심 논문이 없어 보내지 않음", f"{label}: no matches in this period, so nothing was sent"))
+                    ctx.commit(say(f"{period.id}: 관심 논문 없음", f"{period.id}: no matches"))
                 continue
             ctx.journals.label(sec.candidates)
             rsec = review.section_data(data, profile.name)
@@ -413,9 +420,10 @@ def send_periodic(ctx: Context, force: bool) -> None:
             if rsec is not None:
                 if not due:
                     continue
+                rsec = review.with_earlier(sec, rsec)
                 picks = review.picks_of(sec, rsec, ctx.cfg)
                 mail = render.periodic(period, profile, ctx.cfg, sec.candidates, rsec, picks, late=(mode == "fallback"),
-                                       by=review.written_by(data, profile.name))
+                                       by=review.written_by(data, profile.name), total=sec.total)
                 if send_mail(ctx, mail):
                     status[profile.name] = {"mode": "review", "at": ctx.now.isoformat(timespec="minutes"),
                                             "papers": len(picks)}
@@ -425,7 +433,7 @@ def send_periodic(ctx: Context, force: bool) -> None:
                 continue   # 후보 메일은 보냈고 요약을 기다리는 중
             elif force or period.send_date < ctx.today or ctx.now >= wait_until:
                 mail = render.periodic(period, profile, ctx.cfg, sec.candidates, None, [], by=helper,
-                                       ask=ask_file(ctx, profile, [period]))
+                                       ask=ask_file(ctx, profile, [period]), total=sec.total)
                 if send_mail(ctx, mail):
                     status[profile.name] = {"mode": "fallback", "at": ctx.now.isoformat(timespec="minutes")}
                     ctx.commit(say(f"{period.id}: 후보 메일 (요약 전)", f"{period.id}: candidate mail (no summaries yet)"))

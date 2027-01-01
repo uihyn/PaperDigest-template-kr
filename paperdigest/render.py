@@ -715,46 +715,68 @@ def _summary_text(summary: dict) -> list[str]:
 
 
 def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Paper], review_sec: dict | None,
-             picks: list[str], late: bool = False, test: bool = False, by: str = "", ask: Ask | None = None) -> Mail:
+             picks: list[str], late: bool = False, test: bool = False, by: str = "", ask: Ask | None = None, total: int = 0) -> Mail:
     """review_sec 이 있으면 AI 요약 메일(by 가 쓴 것), 없으면 관심사 점수로 고른 후보 메일.
-    후보 메일에서 by 는 저녁까지 기다린 AI 의 이름 (기다린 AI 가 없으면 ""), ask 는 채팅에 올리면 요약을 받는 첨부 파일."""
+    후보 메일에서 by 는 저녁까지 기다린 AI 의 이름 (기다린 AI 가 없으면 ""), ask 는 채팅에 올리면 요약을 받는 첨부 파일.
+    total 은 이 기간에 모은 논문 모두의 수 (없으면 후보의 수)."""
     theme = profile.name
     matcher = Matcher(profile)
     by_key = {p.key: p for p in candidates}
-    rule = cfg.period(period.kind)
+    rule, must = cfg.period(period.kind), cfg.must_read_score
+    only = rule.only_must_read                       # 꼭 볼 논문만 싣는 메일 (월간부터)
+    when, total = esc(period.range_label), total or len(candidates)
     kicker = f"{show_date(period.send_date)} · {period.mail_name}"
-    n_papers = say(f"관심 논문 {len(candidates)}편", many(len(candidates), "paper"))
     rows: list[str] = []
 
     if review_sec is not None:
         scores = {k: v for k, v in (review_sec.get("scores") or {}).items() if isinstance(v, dict)}
         summaries = review_sec.get("summaries") or {}
+
+        def score(p: Paper) -> int:                  # 평가 전이면 -1
+            got = scores.get(p.key, {}).get("score")
+            return got if isinstance(got, int) else -1
+
         chosen = [by_key[k] for k in picks if k in by_key]
-        subject = subject_line(period.mail_name, len(chosen), period.short_label, theme, test)
-        heading = say(f"{period.title} 꼭 볼 논문 {f'{len(chosen)}편' if chosen else '없음'}",
-                      f"{period.title} {many(len(chosen), 'must-read paper')}" if chosen else "No must-read papers this time")
-        sub = say(f"{esc(period.range_label)} {n_papers}을 {esc(by)} 가 평가해 골랐습니다.",
-                  f"{esc(by)} rated the {n_papers} from {esc(period.range_label)} that match your interests.")
+        others = sorted((p for p in candidates if p.key not in picks), key=lambda p: (-score(p), -p.match(theme).score))
+        unrated = sum(1 for p in others if score(p) < 0)
+        if only:
+            others = [p for p in others if score(p) >= must]
+        room = max(0, rule.max_papers - len(chosen)) if rule.max_papers else len(others)     # 카드로 싣고 남은 자리
+        rest, cut = others[:room], others[room:]
+        count = len(chosen) + (len(rest) if only else 0)       # 꼭 볼 논문의 수: 꼭 볼 논문만 싣는 메일은 제목만 보이는 것도 친다
+        subject = subject_line(period.mail_name, count, period.short_label, theme, test)
+        heading = say(f"{period.title} 꼭 볼 논문 {f'{count}편' if count else '없음'}",
+                      f"{period.title} {many(count, 'must-read paper')}" if count else "No must-read papers this time")
+        if only and count:
+            sub = say(f"{when}에 모은 관심 논문 {total}편 가운데 {esc(by)} 가 {must}점 이상으로 평가한 논문만 실었습니다.",
+                      f"Of the {many(total, 'paper')} from {when} that match your interests, only those {esc(by)} rated {must}/10 or "
+                      "higher are here.")
+        else:
+            n = total if only else len(candidates)
+            sub = say(f"{when} 관심 논문 {n}편을 {esc(by)} 가 평가해 골랐습니다.",
+                      f"{esc(by)} rated the {many(n, 'paper')} from {when} that match your interests.")
         if late:
             rows.append(notice(say(f"후보 메일로 먼저 보낸 정기 메일의 <b>요약본</b>입니다. 그 뒤에 온 {esc(by)} 요약을 담았습니다.",
                                    "This mail went out earlier with candidates only. Here it is again <b>with the summaries</b> "
                                    f"that {esc(by)} wrote since then.")))
         number = {p.key: i for i, p in enumerate(chosen, 1)}
-        topics = review_sec.get("topics") or []
+        shown = {p.key for p in chosen + rest} if only else set(by_key)       # 핵심 주제에 적을 수 있는 논문
+        topics = [(t, [by_key[r] for r in t.get("papers") or [] if r in shown]) for t in review_sec.get("topics") or []]
+        if only:
+            topics = [(t, about) for t, about in topics if about]             # 싣지 않은 논문만의 주제는 뺀다
         if topics:
             parts = []
-            for i, t in enumerate(topics):
+            for i, (t, about) in enumerate(topics):
                 refs = "".join(
                     '<div style="font-size:12.5px;line-height:1.55;color:#6b7280;margin-top:3px;">'
-                    + (f'<b style="color:#1d4ed8;">#{number[r]}</b> · ' if r in number else
-                       f'{scores.get(r, {}).get("score", "?")}/10 · ')
-                    + f'{esc(by_key[r].title)}</div>' for r in (t.get("papers") or []) if r in by_key)
+                    + (f'<b style="color:#1d4ed8;">#{number[p.key]}</b> · ' if p.key in number else
+                       f'{scores.get(p.key, {}).get("score", "?")}/10 · ')
+                    + f'{esc(p.title)}</div>' for p in about)
                 sep = "border-top:1px solid #f1f3f5;" if i else ""
-                marks = matcher.marks(*(by_key[r] for r in (t.get("papers") or []) if r in by_key))
                 parts.append(f'<div style="{sep}padding:{12 if i else 2}px 0 {10 if i < len(topics) - 1 else 0}px;">'
                              f'<div style="font-size:15.5px;font-weight:700;color:#4338ca;">{esc(t.get("name"))}</div>'
                              f'<div style="font-size:14.5px;line-height:1.65;color:#374151;margin-top:3px;">'
-                             f'{marked(t.get("summary"), marks)}</div>{refs}</div>')
+                             f'{marked(t.get("summary"), matcher.marks(*about))}</div>{refs}</div>')
             rows.append(box(say("핵심 주제", "Key topics"), "".join(parts)))
         if chosen:
             rows.append(section_head(say("꼭 볼 논문", "Must-read papers"), len(chosen), "⭐"))
@@ -765,39 +787,45 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                             if summaries.get(p.key) else         # 요약이 온 뒤에 설정을 바꾸면 요약이 없을 수 있다
                             extract_card(p, theme, matcher, n=i, review=r))
         else:
-            rows.append(box("", _plain_text(say("이번에는 기준을 넘는 꼭 볼 논문이 없었습니다. 아래 평가 목록을 참고하세요.",
-                                                "No paper reached the must-read score this time. See the ratings below."))))
-        others = sorted((p for p in candidates if p.key not in picks),
-                        key=lambda p: (-(scores.get(p.key, {}).get("score") or -1), -p.match(theme).score))
-        room = max(0, rule.max_papers - len(chosen)) if rule.max_papers else len(others)     # 꼭 볼 논문을 싣고 남은 자리
-        rest, cut = others[:room], others[room:]
+            rows.append(box("", _plain_text(
+                say(f"이번에는 {must}점 이상인 논문이 없어 실을 논문이 없습니다.",
+                    f"No paper reached {must}/10 this time, so there is nothing to list.") if only else
+                say("이번에는 기준을 넘는 꼭 볼 논문이 없었습니다. 아래 평가 목록을 참고하세요.",
+                    "No paper reached the must-read score this time. See the ratings below."))))
         if rest:
             def rating(p: Paper) -> str:
-                s = scores.get(p.key, {})
-                sc = s.get("score")
-                color = "#166534" if (sc or 0) >= 9 else "#1e40af" if (sc or 0) >= 7 else "#6b7280"
-                rated = f'<b style="color:{color};">{sc}/10</b>' if isinstance(sc, int) else say("평가 전", "not rated yet")
-                return f"{rated} · {journal_html(p)}" + (f" · {esc(s.get('reason'))}" if s.get("reason") else "")
+                sc, why = score(p), scores.get(p.key, {}).get("reason")
+                color = "#166534" if sc >= 9 else "#1e40af" if sc >= 7 else "#6b7280"
+                rated = f'<b style="color:{color};">{sc}/10</b>' if sc >= 0 else say("평가 전", "not rated yet")
+                return f"{rated} · {journal_html(p)}" + (f" · {esc(why)}" if why else "")
 
-            rows.append(titles(say("함께 평가한 논문", "Also rated"), rest, rating))
-        left = left_out(cut, rule.max_papers, theme, sum(1 for p in cut if (scores.get(p.key, {}).get("score") or -1) >= cfg.must_read_score))
+            rows.append(titles(say("그 밖의 꼭 볼 논문", "More must-read papers") if only else say("함께 평가한 논문", "Also rated"),
+                               rest, rating))
+        left = left_out(cut, rule.max_papers, theme, sum(1 for p in cut if score(p) >= must))
+        if only and unrated:
+            left += (" " if left else "") + say(f"{by} 가 평가하지 않은 논문 {unrated}편은 싣지 않았습니다.",
+                                                f"{many(unrated, 'paper')} that {by} did not rate {'is' if unrated == 1 else 'are'} "
+                                                "not listed.")
         if left:
-            rows.append(small_line(left))
-        footer = say(f"<b>평가·요약</b> · {esc(by)} · {cfg.must_read_score}점 이상 {rule.count_label}. "
-                     "AI 가 쓴 요약이니 중요한 내용은 원문으로 확인하세요.",
-                     f"<b>Scores and summaries</b> · {esc(by)} · {rule.papers_label} with {cfg.must_read_score}/10 or more. "
+            rows.append(small_line(esc(left)))
+        picked = (say(f"{must}점 이상인 논문만, 요약은 {rule.count_label}", f"only papers with {must}/10 or more, {rule.count_label} with a summary")
+                  if only else say(f"{must}점 이상 {rule.count_label}", f"{rule.papers_label} with {must}/10 or more"))
+        footer = say(f"<b>평가·요약</b> · {esc(by)} · {picked}. AI 가 쓴 요약이니 중요한 내용은 원문으로 확인하세요.",
+                     f"<b>Scores and summaries</b> · {esc(by)} · {picked}. "
                      "An AI wrote the summaries, so please check anything important in the paper itself.")
+        most = rule.max_papers
     else:
+        most = rule.max_picks if only else rule.max_papers       # 꼭 볼 논문만 싣는 메일은 후보도 카드로 보일 만큼만
         ranked = sorted(candidates, key=lambda p: (-p.match(theme).score, p.key))
-        shown = ranked[:rule.max_papers or None]
-        chosen, rest = shown[:rule.max_picks], shown[rule.max_picks:]
+        listed = ranked[:most or None]
+        chosen, rest = listed[:rule.max_picks], listed[rule.max_picks:]
         candidate = say(" 후보", " (candidates)")
         kicker += candidate
         subject = subject_line(period.mail_name + candidate, len(chosen), period.short_label, theme, test)
         heading = say(f"{period.title} 관심 논문 상위 {len(chosen)}편",
                       f"{period.title} top {many(len(chosen), 'match', 'matches')}")
-        sub = say(f"{esc(period.range_label)} {n_papers} 가운데 관심사 점수가 높은 순입니다.",
-                  f"The highest interest scores among the {n_papers} from {esc(period.range_label)} that match your interests.")
+        sub = say(f"{when} 관심 논문 {total}편 가운데 관심사 점수가 높은 순입니다.",
+                  f"The highest interest scores among the {many(total, 'paper')} from {when} that match your interests.")
         if by:
             why = say(f"{esc(by)} 요약이 {cfg.wait_until.strftime('%H:%M')}까지 오지 않아 관심사 점수로 고른 후보를 먼저 보냅니다. "
                       "요약이 나중에 오면 요약 메일을 한 번 더 보냅니다.",
@@ -813,7 +841,7 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
         rows.extend(extract_card(p, theme, matcher, n=i) for i, p in enumerate(chosen, 1))
         if rest:
             rows.append(titles(say("다음 순위 후보", "Next in line"), rest, lambda p: f"{journal_html(p)} · {_interest_score(p, theme)}"))
-        left = left_out(ranked[len(shown):], rule.max_papers, theme)
+        left = "" if only else left_out(ranked[len(listed):], most, theme)
         if left:
             rows.append(small_line(left))
         if ask:
@@ -822,20 +850,23 @@ def periodic(period: Period, profile: Profile, cfg: Config, candidates: list[Pap
                      "AI 평가 전입니다.",
                      "<b>How they were picked</b> · interest score (out of 20: keywords 10, authors you follow 5, similarity to "
                      "your research summary 5). No AI has rated them yet.")
-    footer += count_note(rule.max_papers) + impact_note(chosen + rest, period.send_date)
+    footer += count_note(most) + impact_note(chosen + rest, period.send_date)
     pre = " / ".join(p.title for p in chosen[:3])
     html_out = page(subject, kicker, heading, sub, rows, footer, theme, pre)
-    text = _periodic_text(subject, chosen, candidates, review_sec, left) + _ask_text(ask) + ending()
+    text = _periodic_text(subject, chosen, rest if only else [], total, review_sec, left) + _ask_text(ask) + ending()
     return Mail(subject, html_out, text, _attached(ask))
 
 
-def _periodic_text(subject: str, chosen: list[Paper], candidates: list[Paper], review_sec: dict | None, left: str) -> str:
+def _periodic_text(subject: str, chosen: list[Paper], more: list[Paper], total: int, review_sec: dict | None, left: str) -> str:
+    """more 는 제목만 보일 꼭 볼 논문."""
     lines = [subject, ""]
-    summaries = (review_sec or {}).get("summaries") or {}
+    scores, summaries = (review_sec or {}).get("scores") or {}, (review_sec or {}).get("summaries") or {}
     for i, p in enumerate(chosen, 1):
         lines += [f"#{i} {p.title}", *(f"   {x}" for x in authors_text(p)), f"   {journal_text(p)} · {p.pub_date} · {p.url}",
                   *_summary_text(summaries.get(p.key) or {}), ""]
-    lines.append(say(f"(관심 논문 {len(candidates)}편 중)", f"(out of {many(len(candidates), 'paper')} matching your interests)")
+    if more:
+        lines += [*(f"{scores[p.key]['score']}/10 {p.title} · {journal_text(p)} · {p.url}" for p in more), ""]
+    lines.append(say(f"(관심 논문 {total}편 중)", f"(out of {many(total, 'paper')} matching your interests)")
                  + (f" {left}" if left else ""))
     return "\n".join(lines)
 
